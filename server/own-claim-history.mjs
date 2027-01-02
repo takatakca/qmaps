@@ -14,12 +14,21 @@ export function ownClaimHistoryCursor(params) {
 }
 
 export async function ownClaimHistory(db, after, includeWithdrawal = false) {
-  const { rows } = await db.query(includeWithdrawal
-    ? `SELECT h.*,context.withdrawn FROM public.qmaps_own_place_claim_history($1) h
-      LEFT JOIN LATERAL public.qmaps_applicant_claim_withdrawal_context(h."placeId",NULL) context ON true
-      ORDER BY h."placeId"`
-    : "SELECT * FROM public.qmaps_own_place_claim_history($1)", [after]);
-  const items = rows.slice(0, pageSize).map(({ withdrawn, ...item }) =>
-    item.status === "rejected" && withdrawn === true ? { ...item, reason: "withdrawn" } : item);
+  // A later transfer can change management without changing the claim.
+  // Read both in one snapshot. Never project the owner or the reviewer's ID.
+  const { rows } = await db.query(
+    `SELECT h.*, h.name IS NOT NULL AND EXISTS (
+        SELECT 1 FROM public.businesses b
+        WHERE b.id=h."placeId" AND b.owner_user_id=auth.uid() AND b.is_active
+          AND NOT public.qmaps_is_demo_place(b.id,b.name)
+      ) AS managed${includeWithdrawal ? ", context.withdrawn" : ""}
+      FROM public.qmaps_own_place_claim_history($1) h
+      ${includeWithdrawal ? 'LEFT JOIN LATERAL public.qmaps_applicant_claim_withdrawal_context(h."placeId",NULL) context ON true' : ""}
+      ORDER BY h."placeId"`, [after]);
+  const items = rows.slice(0, pageSize).map(({ withdrawn, managed, ...item }) => ({
+    ...item,
+    ...(item.status === "rejected" && withdrawn === true ? { reason: "withdrawn" } : {}),
+    ...(managed === true ? { managementAvailable: true } : {}),
+  }));
   return { items, nextAfter: rows.length > pageSize ? items.at(-1).placeId : null };
 }

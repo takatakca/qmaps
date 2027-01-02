@@ -6,10 +6,12 @@ import { promisify } from "node:util";
 import { verifyAuthenticatedRouting } from "../../scripts/verify-authenticated-routing.mjs";
 import { verifyDisposableRoutingStack } from "./disposable-routing-stack.mjs";
 import { verifyDirectoryPreferencesVisibility } from "./directory-preferences-visibility-live.mjs";
+import { verifyOwnedProfileRecovery } from "./owned-profile-recovery-live.mjs";
 import { verifyLegacyProfileDescription } from "./legacy-profile-description-live.mjs";
 import { verifyOwnedPlaceContact } from "./owned-place-contact-live.mjs";
 import { verifyOwnedWaitlistCapabilities } from "./owned-waitlist-capabilities-live.mjs";
 import { verifyOwnedPlaceAddress } from "./owned-place-address-live.mjs";
+import { verifyReviewAttribution } from "./review-attribution-live.mjs";
 import { verifyOwnedCategoryTransferReceipt, verifyOwnedPlaceCategories } from "./owned-place-categories-live.mjs";
 import { verifyOwnedPlaceHours } from "./owned-place-hours-live.mjs";
 import { verifyOwnedPlaceAmenities } from "./owned-place-amenities-live.mjs";
@@ -89,11 +91,18 @@ try {
     method: "POST", token, status: 201,
     body: { name: "Fiche de liste d’attente de recette", city: "Montréal", address: "Adresse de recette" },
   });
+  const startSql = (application, variables) => promisify(execFile)("docker", [
+    "exec", "-i", "-e", `PGAPPNAME=${application}`, dbContainer,
+    "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
+    ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
+  ], { timeout: 25_000 });
   await verifyOwnedWaitlistCapabilities({ localApi, place: waitlistPlace, owner: created.MERCHANT, guest: created.CLIENT,
-    setActive: active => docker([
-      "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",
-      "-v", "ON_ERROR_STOP=1", "-v", "place=" + waitlistPlace.id, "-v", "active=" + active, "-f", "-",
-    ], "UPDATE public.businesses SET is_active=:'active'::boolean WHERE id=:'place'::uuid;"),
+    startSql,
+    fixtureSql: (sql, variables = {}) => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps",
+      "-v", "ON_ERROR_STOP=1", "-v", "place=" + waitlistPlace.id,
+      ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
+    ], sql),
   });
   const reviewPlace = await setup("/v1/places", {
     method: "POST", token, status: 201,
@@ -227,6 +236,12 @@ try {
       "-v", "ON_ERROR_STOP=1", "-v", `first_place=${place.id}`, "-v", `second_place=${legacyPlace.id}`, "-f", "-",
     ], sql),
   });
+  await verifyOwnedProfileRecovery({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER,
+    sql: statement => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",
+      "-v", "ON_ERROR_STOP=1", "-f", "-",
+    ], statement),
+  });
   await verifyLegacyProfileDescription({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER,
     seedDescription: description => docker([
       "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",
@@ -324,17 +339,12 @@ try {
   created.CATEGORY_SUCCESSOR = await setup("/v1/accounts/register", {
     method: "POST", status: 201, body: { handle: "qa-cat-next-" + suffix, password: randomBytes(24).toString("base64url") },
   });
-  await verifyOwnedCategoryTransferReceipt({ localApi, owner: otherBillingOwner, successor: created.CATEGORY_SUCCESSOR, admin,
-    fixtureSql: (variables, sql) => docker([
-      "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
-      ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
-    ], sql),
-    startSql: (application, variables) => promisify(execFile)("docker", [
-      "exec", "-i", "-e", `PGAPPNAME=${application}`, dbContainer,
-      "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
-      ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
-    ], { timeout: 25_000 }),
-  });
+  const attributionSql = (variables, sql) => docker([
+    "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
+    ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
+  ], sql);
+  await verifyOwnedCategoryTransferReceipt({ localApi, owner: otherBillingOwner, successor: created.CATEGORY_SUCCESSOR,
+    admin, guest: created.CLIENT, fixtureSql: attributionSql, startSql });
   created.TRANSFER_ADMIN = await setup("/v1/accounts/register", {
     method: "POST", status: 201, body: { handle: "qa-transfer-" + suffix, password: randomBytes(24).toString("base64url") },
   });
@@ -421,6 +431,8 @@ try {
     { error: "Accès propriétaire requis" });
   assert.deepEqual(await setup(scopedOverview, { browser: true, status: 401 }), { error: "Connexion requise" });
   console.log("Admin overview: account binding and read-only role checks verified on the disposable API.");
+  await verifyReviewAttribution({ localApi, owner: created.CATEGORY_SUCCESSOR, successor: otherBillingOwner,
+    admin, fixtureSql: attributionSql, startSql });
 } finally {
   await Promise.all(Object.values(created).map(({ token }) =>
     setup("/v1/accounts/logout", { method: "POST", token, status: 204 })));
@@ -447,7 +459,25 @@ async function localTransport(address, options) {
   return response;
 }
 const log = line => console.log("[recette locale]", line);
-await verifyAuthenticatedRouting(fixture, localTransport, log);
+// A shared dismissal can hide a missing or misattributed visit on another alias.
+const expectedReaders = new Set([...origins].flatMap(origin =>
+  [created.CLIENT, created.OBSERVER].map(viewer => origin + " " + viewer.user_id)));
+const readers = { view: new Set(), dismiss: new Set() };
+let preferenceAction;
+await verifyAuthenticatedRouting(fixture, async (address, options) => {
+  const url = new URL(address);
+  const preferences = browserPath + "me/directory-preferences";
+  const response = await localTransport(address, options);
+  if (url.pathname === preferences + "/" + fixture.QMAPS_QA_PLACE_ID && options.method === "PUT" && response.ok) {
+    preferenceAction = JSON.parse(options.body).action;
+  }
+  if (preferenceAction && url.pathname === preferences && options.method === "GET" && response.ok) {
+    readers[preferenceAction].add(url.origin + " " + url.searchParams.get("account"));
+  }
+  return response;
+}, log);
+assert.deepEqual(readers.view, expectedReaders, "Check both readers on every alias before dismissal.");
+assert.deepEqual(readers.dismiss, expectedReaders, "Check both readers on every alias after dismissal.");
 assert.equal(closed, roles.length * origins.size, "Toutes les sessions de recette doivent être révoquées.");
 console.log("Recette locale navigateur : quatre rôles, préférences isolées et douze sessions révoquées.");
 

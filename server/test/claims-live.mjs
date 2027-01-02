@@ -66,10 +66,18 @@ const state = async (suffix, member, options = {}) => {
 };
 const owns = async (member, suffix) =>
   (await data("/v1/me/places", { member })).some(({ id }) => id === fixture(suffix));
-const review = (id, decision, options = {}) =>
-  post(action(id, decision), admin, { confirmed: true }, options);
-const queue = (options = {}) => data(inAccount(queuePath, admin), { member: admin, ...options });
-const fieldSet = ["approvalAvailable", "contactName", "createdAt", "email", "id", "message", "placeId", "placeName"];
+const versions = new Map();
+const review = (id, decision, options = {}) => {
+  const reviewVersion = versions.get(id);
+  assert.match(reviewVersion, /^[a-f0-9]{64}$/);
+  return post(action(id, decision), admin, { confirmed: { reviewVersion } }, options);
+};
+const queue = async (options = {}) => {
+  const rows = await data(inAccount(queuePath, admin), { member: admin, ...options });
+  for (const row of rows) versions.set(row.id, row.reviewVersion);
+  return rows;
+};
+const fieldSet = ["approvalAvailable", "contactName", "createdAt", "email", "id", "message", "placeId", "placeName", "reviewVersion"];
 async function receipt(id, expected, { member = admin, browser = false, bindAccount = true } = {}) {
   const path = receiptPath(id);
   const value = await data(bindAccount ? inAccount(path, member) : path, { member, browser });
@@ -150,7 +158,7 @@ for (const browser of [false, true]) {
   for (const changed of [{ contactName: "Different claimant name" }, { email: "different@example.invalid" },
     { message: "Different claim details must not be acknowledged" }]) {
     assert.deepEqual((await post(claim("0001"), first, { ...primary, ...changed }, { browser, status: 409 })).data,
-      { error: "La demande n’est plus disponible" });
+      { code: "claim_submission_conflict", error: "La demande n’est plus disponible" });
   }
 }
 assert.deepEqual(await state("0001", first, { browser: true }), { status: "pending" });
@@ -185,7 +193,8 @@ await post(action(firstRequest.id, "approve"), second, { confirmed: true }, { st
 await request(inAccount(action(firstRequest.id, "reject"), first), {
   member: admin, method: "POST", data: { confirmed: true }, status: 409,
 });
-for (const confirmation of [false, "true", undefined]) {
+for (const confirmation of [false, true, "true", undefined, {}, { reviewVersion: "a".repeat(63) },
+  { reviewVersion: firstRequest.reviewVersion, extra: true }]) {
   await post(action(firstRequest.id, "approve"), admin, { confirmed: confirmation }, { status: 400 });
   await post(action(firstRequest.id, "reject"), admin, { confirmed: confirmation }, { status: 400 });
 }
@@ -239,6 +248,22 @@ assert.deepEqual(await state("0003", second), { status: "pending" });
 assert.deepEqual(queueAfterAssignment.find(({ id }) => id === unrelatedClaim.id), unrelatedClaim);
 const approvedPlace = await data(place("0001"), { browser: true });
 assert.deepEqual(approvedPlace, { ...initialPlace, claimable: false, can_block: true });
+// The session can change between reading an approval and refreshing its listing.
+// The public link remains usable without a session when no account is specified.
+for (const browser of [true, false]) {
+  const detail = place("0001");
+  const bound = inAccount(detail, ownerSession);
+  assert.deepEqual(await data(bound, { browser, member: otherSession, status: 409 }), { error: "Session modifiée" });
+  assert.deepEqual(await data(bound, { browser, status: 401 }), { error: "Connexion requise" });
+  for (const ambiguous of [detail + "?account=", detail + "?account=invalid",
+    bound + "&account=" + ownerSession.user_id, bound + "&account=" + otherSession.user_id]) {
+    assert.deepEqual(await data(ambiguous, { browser, member: ownerSession, status: 400 }),
+      { error: "Compte de lecture invalide" });
+  }
+  assert.deepEqual(await data(bound, { browser, member: ownerSession }), { ...approvedPlace, can_block: false });
+  assert.deepEqual(await data(inAccount(detail, otherSession), { browser, member: otherSession }), approvedPlace);
+  assert.deepEqual(await data(detail, { browser }), approvedPlace);
+}
 for (const member of [undefined, first, second]) {
   const publicPlace = await data(place("0001"), { member });
   for (const key of ["owner_user_id", "ownerId", "claim", "claim_status", "approvalAvailable", "contactName", "createdAt", "email", "message"]) {
@@ -341,6 +366,8 @@ for (const suffix of ["0030", "0034"]) {
   for (const browser of [false, true]) {
     assert.equal((await data(place(suffix), { browser })).claimable, false);
     await request("/v1/directory/" + fixture(suffix), { browser, status: 404 });
+    await request(inAccount(claim(suffix), first), { member: first, browser, status: 404 });
+    await request(claim(suffix), { member: first, browser, status: 404 });
     await post(claim(suffix), first, primary, { browser, status: 404 });
     const closedAttempt = randomUUID();
     await post(claim(suffix), first, { ...primary, requestId: closedAttempt }, { browser, status: 404 });
@@ -430,7 +457,8 @@ assert.equal(nextQueue[0].message, newAttempt.message);
 assert.deepEqual(await data(submissionReceipt("0002", second, requestId), { member: second }), receiptFor("rejected", requestId));
 assert.deepEqual(await data(submissionReceipt("0002", second, newKey), { member: second }), receiptFor("pending", newKey));
 assert.deepEqual((await post(claim("0002"), second, keyedAttempt, { browser: true })).data, receiptFor("rejected", requestId));
-await post(claim("0002"), second, { ...newAttempt, requestId: randomUUID() }, { browser: true, status: 409 });
+assert.deepEqual((await post(claim("0002"), second, { ...newAttempt, requestId: randomUUID() }, { browser: true, status: 409 })).data,
+  { code: "claim_submission_conflict", error: "La demande n’est plus disponible" });
 assert.deepEqual(await state("0002", second, { browser: true }), { status: "pending" });
 
 // The UUID is not a global lookup capability. Reusing it from a different
@@ -451,19 +479,36 @@ await request(inAccount(ownHistory, second), { member: first, browser: true, sta
 await request(inAccount(ownHistory, first) + "&after=unknown", { member: first, status: 400 });
 await request(inAccount(ownHistory, first) + "&after=" + fixture("0002") + "&after=" + fixture("0003"),
   { member: first, status: 400 });
-const historyA = await data(inAccount(ownHistory, first), { member: first });
-assert.deepEqual(await data(inAccount(ownHistory, first), { member: first, browser: true }), historyA);
+// An approval can outlive management. Only the current holder should get
+// the shortcut, whether the history is read from the browser or native API.
+async function readHistory(member) {
+  const path = inAccount(ownHistory, member);
+  const history = await data(path, { member });
+  assert.deepEqual(await data(path, { member, browser: true }), history);
+  const expected = member === admin ? fixture("0004") : fixture("0001");
+  const item = history.items.find(row => row.placeId === expected);
+  assert.ok(item);
+  assert.equal(item.status, member === otherSession ? "superseded" : "approved");
+  assert.equal(item.managementAvailable, member === ownerSession ? true : undefined);
+  assert.deepEqual(Object.keys(item).sort(), member === ownerSession
+    ? ["createdAt", "managementAvailable", "name", "placeId", "status"]
+    : ["createdAt", "name", "placeId", "status"]);
+  return history;
+}
+const historyA = await readHistory(first);
+await readHistory(second);
 assert.equal(historyA.nextAfter, null);
 assert.deepEqual(historyA.items.map(item => item.placeId), [fixture("0001"), fixture("0002"), fixture("0003")]);
 for (const item of historyA.items) {
-  assert.deepEqual(Object.keys(item).sort(), ["createdAt", "name", "placeId", "status"]);
+  if (item.placeId !== fixture("0001"))
+    assert.deepEqual(Object.keys(item).sort(), ["createdAt", "name", "placeId", "status"]);
   assert.ok(Number.isFinite(Date.parse(item.createdAt)));
 }
 const decisionA = await state("0001", first);
 assert.equal(historyA.items[0].status, decisionA.reason === "superseded" ? "superseded" : decisionA.status);
 assert.deepEqual(await data(inAccount(ownHistory, first) + "&after=" + fixture("0002"), { member: first }),
   { items: historyA.items.slice(2), nextAfter: null });
-const adminHistory = await data(inAccount(ownHistory, admin), { member: admin });
+const adminHistory = await readHistory(admin);
 assert.ok(adminHistory.items.every(item => item.placeId === fixture("0003") || item.placeId === fixture("0004")),
   "An administrator sees only their own claims on the member endpoint");
 console.log("QMAPS account-scoped claim history: native/browser, cursor, private projection verified");
@@ -481,10 +526,39 @@ console.log("QMAPS native and browser claim authenticity, private decision recei
 for (const browser of [false, true]) {
   assert.equal((await data(place("0031"), { browser })).claimable, true);
 }
+
+const asciiJson = value => Buffer.from(JSON.stringify(value).replace(/[\u0080-\uFFFF]/g,
+  unit => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0")));
+// Use supplementary characters at all three field limits. Escaping the
+// surrogate pairs expands this same form past the default 16 KiB JSON cap.
+const fullContact = {
+  contactName: "🌲".repeat(120),
+  email: "𐐨".repeat(54) + "@" + ("𐐨".repeat(47) + ".").repeat(4) + "invalid",
+  message: "🍁".repeat(1000),
+};
 const temporaryAttempt = randomUUID();
-assert.deepEqual((await post(claim("0031"), first, { ...primary, requestId: temporaryAttempt }, { browser: true })).data,
-  { status: "pending", requestId: temporaryAttempt });
-const temporaryClaim = (await queue()).find(({ placeId }) => placeId === fixture("0031"));
+const fullAttempt = { ...fullContact, requestId: temporaryAttempt };
+const escapedAttempt = asciiJson(fullAttempt);
+assert.deepEqual(JSON.parse(escapedAttempt.toString()), fullAttempt);
+assert.ok(asciiJson(fullContact).length > 16 * 1024);
+const atLimit = Buffer.from(escapedAttempt.toString().padEnd(18 * 1024));
+await post(claim("0031"), first, Buffer.concat([atLimit, Buffer.from(" ")]), { status: 413 });
+await request(submissionReceipt("0031", first, temporaryAttempt), { member: first, status: 404 });
+
+assert.deepEqual((await post(claim("0031"), first, escapedAttempt, { browser: true })).data,
+  receiptFor("pending", temporaryAttempt));
+for (const form of [fullAttempt, atLimit]) {
+  assert.deepEqual((await post(claim("0031"), first, form)).data, receiptFor("pending", temporaryAttempt));
+}
+assert.deepEqual((await post(claim("0031"), first, asciiJson(fullContact))).data, { status: "pending" });
+await post(claim("0031"), first, asciiJson({ ...fullAttempt, message: fullContact.message + "x" }), { status: 400 });
+await post(claim("0031"), first, asciiJson({ ...fullAttempt, message: "🍂".repeat(1000) }), { status: 409 });
+const matches = await pendingAt("0031", fullContact.email);
+assert.equal(matches.length, 1);
+const [temporaryClaim] = matches;
+assert.equal(temporaryClaim.contactName, fullContact.contactName);
+assert.equal(temporaryClaim.message, fullContact.message);
+console.log("QMAPS claim JSON preserves one complete request across escaped and direct submissions.");
 assert.equal(temporaryClaim.approvalAvailable, true);
 assert.deepEqual((await review(temporaryClaim.id, "approve")).data, { status: "approved" });
 assert.deepEqual(await data(submissionReceipt("0031", first, temporaryAttempt), { member: first }),
@@ -501,8 +575,6 @@ assert.deepEqual(await saveApprovedProfile({ ...utf8Profile, expected: initialRe
 
 const nextProfile = { name: "🍁".repeat(512), description: "🍁".repeat(2000) };
 const profileChange = { ...nextProfile, expected: utf8Profile };
-const asciiJson = value => Buffer.from(JSON.stringify(value).replace(/[\u0080-\uFFFF]/g,
-  unit => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0")));
 const escapedProfile = asciiJson(profileChange);
 assert.deepEqual(JSON.parse(escapedProfile.toString("utf8")), profileChange);
 assert.ok(escapedProfile.byteLength > 32 * 1024);
@@ -511,3 +583,46 @@ await saveApprovedProfile(escapedProfile, 409);
 await saveApprovedProfile(asciiJson({ description: nextProfile.description + "x", expected: nextProfile }), 400);
 assert.deepEqual(await readApprovedProfile(), { id: fixture("0031"), ...nextProfile });
 console.log("QMAPS approved owner profile accepts direct and escaped JSON at its character limits and preserves version checks.");
+
+const addressPath = inAccount(place("0031") + "/address", first);
+const readAddress = (browser = true) => data(addressPath, { member: first, browser });
+const saveAddress = (input, status = 200, browser = true) =>
+  data(addressPath, { member: first, browser, method: "PUT", data: input, status });
+const initialAddress = await readAddress();
+const addressFields = ({ address, city, region, postal_code }) => ({ address, city, region, postal_code });
+const beforeAddress = addressFields(initialAddress);
+const maxAddress = symbol => ({
+  address: symbol.repeat(300), city: symbol.repeat(120), region: symbol.repeat(80), postal_code: symbol.repeat(20),
+});
+const directAddress = maxAddress("🌲");
+const nextAddress = maxAddress("🍁");
+const addressChange = { ...nextAddress, expected: directAddress };
+const escapedAddress = asciiJson(addressChange);
+assert.deepEqual(JSON.parse(escapedAddress.toString()), addressChange);
+assert.ok(escapedAddress.length > 8192 && escapedAddress.length < 16384);
+
+// Invalid bytes and unpaired surrogates must not be stored as U+FFFD.
+// A rejected edit must not look like a move and clear the original map pin.
+assert.equal(initialAddress.latitude, 45.476);
+assert.equal(initialAddress.longitude, -75.701);
+const firstEdit = { ...directAddress, expected: beforeAddress };
+const invalidBytes = Buffer.from(JSON.stringify(firstEdit));
+const offset = invalidBytes.indexOf("🌲");
+assert.ok(offset > 0);
+invalidBytes[offset] = 0xff;
+await saveAddress(invalidBytes, 400);
+await saveAddress({ ...firstEdit, address: "31 rue \ud800" }, 400, false);
+await saveAddress({ ...firstEdit, city: "Gatineau\0" }, 400);
+await saveAddress({ ...firstEdit, expected: { ...beforeAddress, address: "\udc00" } }, 400);
+await saveAddress({ ...firstEdit, city: directAddress.city + "x" }, 400);
+assert.deepEqual(await readAddress(false), initialAddress);
+
+assert.deepEqual(await saveAddress(firstEdit), { id: fixture("0031"), ...directAddress, latitude: null, longitude: null });
+const paddedAddress = Buffer.from(escapedAddress.toString().padEnd(16 * 1024));
+await saveAddress(Buffer.concat([paddedAddress, Buffer.from(" ")]), 413);
+assert.deepEqual(addressFields(await readAddress()), directAddress);
+const savedAddress = await saveAddress(paddedAddress, 200, false);
+assert.deepEqual(savedAddress, { id: fixture("0031"), ...nextAddress, latitude: null, longitude: null });
+await saveAddress(escapedAddress, 409);
+assert.deepEqual(await readAddress(), savedAddress);
+console.log("QMAPS approved owner address preserves the pin on invalid input and accepts full direct and escaped revisions.");

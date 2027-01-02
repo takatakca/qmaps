@@ -171,6 +171,83 @@ describe("independent claim withdrawal", () => {
     await vi.waitFor(() => expect(host).toHaveTextContent(positive));
     expect(withdrawalMethods()).toEqual(["POST", "GET", "GET", "POST"]);
   });
+  const notAttempted = {
+    code: "claim_withdrawal_not_attempted",
+    error: "Retrait indisponible. Vérifiez la demande avant de confirmer à nouveau.",
+  };
+
+  const rolledBack = { ...notAttempted, code: "claim_withdrawal_rolled_back" };
+  it.each([
+    ["detail", notAttempted], ["hidden", notAttempted],
+    ["detail", rolledBack], ["hidden", rolledBack],
+  ] as const)("reopens %s only after refusal %j and its exact pending receipt", async (surface, refusal) => {
+    let posts = 0, reads = 0;
+    const request = requestWith((path, method) => {
+      if (path === claim) return Response.json(posts === 2 ? optedOut : pending);
+      if (path === exact && method === "POST") return ++posts === 1
+        ? Response.json(refusal, { status: 503 }) : Response.json(receipt);
+      if (path === exact && method === "GET") {
+        if (++reads === 1) return failed(404, "Retrait des demandes indisponible");
+        return Response.json({ ...receipt, status: "pending", account: reads === 2 ? other : viewer });
+      }
+      throw new Error("Unexpected request");
+    });
+    const methods = () => request.mock.calls.filter(([path]) => path === exact).map(([, options]) => options.method);
+    await mount(surface); await click(begin); await click(confirm);
+    await vi.waitFor(() => expect(host).toHaveTextContent(notAttempted.error));
+    expect(methods()).toEqual(["POST"]);
+    for (let i = 0; i < 2; i++) {
+      await click(recovery);
+      expect(button(begin)).toBeUndefined();
+      expect(button(confirm)).toBeUndefined();
+    }
+    await click(recovery);
+    await click(begin);
+    expect(methods()).toEqual(["POST", "GET", "GET", "GET"]);
+    await click(confirm);
+    await vi.waitFor(() => expect(host).toHaveTextContent(positive));
+    expect(methods()).toEqual(["POST", "GET", "GET", "GET", "POST"]);
+  });
+
+  it.each([
+    { error: notAttempted.error },
+    { ...notAttempted, code: "claim_decision_not_attempted" },
+    { ...notAttempted, status: "withdrawn" },
+    { code: notAttempted.code },
+    { ...rolledBack, extra: true },
+    { ...rolledBack, code: "directory_preference_rolled_back" },
+  ])("does not retry a withdrawal on an ambiguous 503 (%j)", async failure => {
+    const request = requestWith((path, method) => {
+      if (path === claim) return Response.json(pending);
+      if (path === exact && method === "POST") return Response.json(failure, { status: 503 });
+      if (path === exact) return Response.json({ ...receipt, status: "pending" });
+      throw new Error("Unexpected request");
+    });
+    await mount(); await click(begin); await click(confirm); await click(recovery);
+    expect(button(begin)).toBeUndefined();
+    expect(request.mock.calls.filter(([path]) => path === exact).map(([, options]) => options.method))
+      .toEqual(["POST", "GET", "GET"]);
+  });
+
+  it("honours an approval made between a refused withdrawal and the manual receipt check", async () => {
+    let approved = false;
+    const request = requestWith((path, method) => {
+      if (path === claim) return Response.json(approved ? { status: "approved", managementAvailable: false } : pending);
+      if (path === exact && method === "POST") return Response.json(notAttempted, { status: 503 });
+      if (path === exact) return Response.json({ ...receipt, status: approved ? "approved" : "pending" });
+      throw new Error("Unexpected request");
+    });
+    await mount(); await click(begin); await click(confirm);
+    await vi.waitFor(() => expect(host).toHaveTextContent(notAttempted.error));
+    approved = true;
+    await click(recovery);
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande a été approuvée."));
+    expect(button(begin)).toBeUndefined();
+    expect(host).not.toHaveTextContent(positive);
+    expect(request.mock.calls.filter(([path]) => path === exact).map(([, options]) => options.method))
+      .toEqual(["POST", "GET"]);
+  });
+
   it("keeps an uncertain POST locked when only its receipt GET was refused", async () => {
     let reads = 0;
     const request = requestWith((path, method) => {
@@ -189,11 +266,30 @@ describe("independent claim withdrawal", () => {
     expect(host).not.toHaveTextContent(positive);
     expect(request.mock.calls.filter(([path]) => path === exact).map(([, options]) => options.method)).toEqual(["POST", "GET", "GET"]);
   });
-  it("does not attribute a competing approval to a withdrawal", async () => {
+  it.each([
+    { error: "La demande n’est plus en attente", code: "claim_submission_conflict" },
+    { error: "La demande n’est plus en attente", code: "claim_withdrawal_conflict", status: "withdrawn" },
+  ])("vérifie le reçu de retrait pour un 409 contradictoire ($code)", async body => {
+    let resolved = false;
+    const request = requestWith((path, method) => {
+      if (path === claim) return Response.json(resolved ? optedOut : pending);
+      if (path === exact && method === "POST") return Response.json(body, { status: 409 });
+      if (path === exact && method === "GET") { resolved = true; return Response.json(receipt); }
+      throw new Error("Requête inattendue");
+    });
+    await mount(); await click(begin); await click(confirm);
+    await vi.waitFor(() => expect(host).toHaveTextContent(positive));
+    expect(request.mock.calls.filter(([path]) => path === exact).map(([, options]) => options.method)).toEqual(["POST", "GET"]);
+  });
+
+  it.each([
+    { error: "La demande n’est plus en attente" },
+    { error: "Demande déjà traitée", code: "claim_withdrawal_conflict" },
+  ])("does not attribute a competing approval to a withdrawal ($error)", async body => {
     let processed = false;
     requestWith((path, method) => {
       if (path === claim) return Response.json(processed ? { status: "approved", managementAvailable: false } : pending);
-      if (path === exact && method === "POST") { processed = true; return failed(409, "La demande n’est plus en attente"); }
+      if (path === exact && method === "POST") { processed = true; return Response.json(body, { status: 409 }); }
       throw new Error("Unexpected request");
     });
     await mount(); await click(begin); await click(confirm);

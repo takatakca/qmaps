@@ -86,12 +86,17 @@ for (const origin of origins) {
   assert.deepEqual(Object.keys(payload).sort(), ["items", "nextAfter"].sort());
   assert.ok(Array.isArray(payload.items));
   assert.ok(payload.nextAfter === null || typeof payload.nextAfter === "string");
+  // Older APIs omit reviewVersion on the whole page. A partially upgraded
+  // page must not silently downgrade individual reviews to unguarded writes.
+  const fields = ["id", "rating", "body", "owner_reply", "owner_replied_at", "created_at", "author", "mine"];
+  const versioned = Object.hasOwn(payload.items[0] ?? {}, "reviewVersion");
+  if (versioned) fields.push("reviewVersion");
+  fields.sort();
   for (const item of payload.items) {
     assert.ok(item && typeof item === "object" && !Array.isArray(item));
-    assert.deepEqual(
-      Object.keys(item).sort(),
-      ["id", "rating", "body", "owner_reply", "owner_replied_at", "created_at", "author", "mine"].sort(),
-    );
+    assert.deepEqual(Object.keys(item).sort(), fields);
+    if (versioned) assert.ok(typeof item.reviewVersion === "string" && /^[a-f0-9]{64}$/.test(item.reviewVersion),
+      "Invalid owner review version.");
     assert.match(item.id, uuid);
     assert.ok(Number.isInteger(item.rating) && item.rating >= 1 && item.rating <= 5);
     assert.ok(item.body === null || typeof item.body === "string");

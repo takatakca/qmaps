@@ -1,3 +1,215 @@
+2027-01-02 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | contrôler le refus motivé et la création de transferts avant et après lecture des files | 8 faux succès reproduits puis écartés sur la branche et l’assemblage, 201 tests réussis, confirmer la CI sous gel VPS2
+
+2027-01-02 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | préserver les reçus de transfert et suspendre les écritures pendant une restauration partielle | 200 erreurs 500 et un transfert sans actualisation de date reproduits, 580 contrôles ciblés et 639 appels de transfert sur l’assemblage réussis, vérifier la CI sous gel VPS2
+
+2027-01-02 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | conserver les reçus et suspendre les opérations de revendication dépendant de champs en cours de restauration | 218 erreurs 500 et une attribution sans mise à jour de date reproduites, 1 209 appels isolés conformes, confirmer l’assemblage et la CI sous gel VPS2
+
+2027-01-02 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier le refus d’attribution concurrente dans le scénario de transfert du titulaire | échec CI reproduit puis 320 appels de transfert réussis sur la branche et 331 sur l’assemblage, reconfirmer les contrôles sous gel VPS2
+
+2027-01-02 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | distinguer un conflit confirmé d’une réponse contradictoire pour le dépôt, le retrait et la décision de revendication | neuf échecs Web et deux refus sans code reproduits, 427 tests ciblés et 1 109 appels sur l’assemblage local réussis, vérifier Chromium et la CI sous gel VPS2
+
+2027-01-02 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | relire la file après un conflit de création et montrer la demande concurrente sans la confondre avec le reçu | trois échecs reproduits puis 417 tests et Chromium à 390 et 1 100 px réussis, confirmer la CI et l’assemblage sous gel VPS2
+
+2027-01-02 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | distinguer les 409 de création et de décision des transferts par un code propre à chaque opération et conserver le reçu en cas de doute | neuf échecs Web reproduits puis 417 tests et 1 162 appels locaux réussis, confirmer Chromium et la CI sous gel VPS2
+
+2027-01-02 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | clore uniquement la vérification correspondant au reçu exact relu dans les décisions récentes et empêcher deux relectures concurrentes du même dossier | quatre échecs reproduits puis 355 tests ciblés réussis, vérifier Chromium et la CI sous gel VPS2
+
+2027-01-02 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | empêcher une seconde décision sur une demande réaffichée après un statut positif et un reçu en 404 | quatre échecs reproduits, 351 tests ciblés et 575 sur les trois brouillons réussis, vérifier la CI et les deux formats dans Chromium sous gel VPS2
+
+2027-01-02 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | préserver le reçu de décision quand sa lecture est limitée ou que la file des revendications disparaît | trois échecs reproduits puis 363 tests ciblés et 592 sur les trois brouillons réussis, confirmer la CI et la relecture dans Chromium sous gel VPS2
+
+2027-01-02 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | distinguer une attribution annulée par un index unique du conflit de décision et rétablir la confirmation | deux 409 reproduits, 1 274 appels de recette et 360 tests Web réussis, confirmer la CI et la reprise dans Chromium sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier les contraintes et index uniques qui conditionnent la prochaine attribution de fiche après restauration | deux archives divergentes refusées et deux témoins acceptés à 22 puis 76 migrations, confirmer la CI et les décisions en recette sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | signaler une création ou décision de transfert annulée en base et renouveler la confirmation sans perdre la saisie | 14 réponses 400 reproduites, 440 appels de transfert et 407 tests Web réussis, confirmer la CI et la reprise sur les trois brouillons sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | signaler les dépôts et décisions de gestion annulés par PostgreSQL et renouveler la confirmation sur la version relue | 14 erreurs 400 reproduites, 701 appels de revendication, 123 appels historiques et 282 tests Web réussis, confirmer la CI et la reprise avec nº 531 sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | distinguer les retraits annulés par une contrainte SQL des écritures non tentées ou incertaines | 665 appels de revendication, 123 appels d’historique et 27 tests de retrait réussis, confirmer la CI et la reprise avec nº 531 sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier les règles de retrait des demandes et des consultations dans les archives restaurées | neuf archives incompatibles écartées et quatre témoins acceptés en recette, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | distinguer le retrait volontaire du refus administratif pendant la restauration du champ resolution_reason | 24 erreurs 500 et deux états de santé incorrects corrigés en recette, 667 appels réussis, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | signaler un dépôt de revendication arrêté avant exécution sans invalider un reçu antérieur | 26 refus contrôlés et nº 35 vérifié sur deux comptes en recette, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | préserver le suivi des revendications pendant une restauration partielle | 42 erreurs 500 et six faux 200 de santé corrigés en recette, retrait nº 35 confirmé après reconnexion, vérifier la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | préserver les reçus de transfert quand la file ou une table manque | 15 erreurs 500 et deux faux 200 corrigés en recette, 12 comparaisons du nº 35 conformes, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | contrôler les index uniques autonomes des consultations après restauration | 15 écarts refusés et 4 références intactes ou renommées acceptées, retrait confirmé dans Chromium, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | détecter une clé indisponible avant la prochaine consultation ou le prochain retrait nº 35 | huit erreurs 500 remplacées par huit refus 503, 20 comparaisons HTTP et SQL conformes, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier les clés des reçus de gestion et de l’historique nº 35 après restauration | 13 archives altérées refusées, deux témoins et trois schémas antérieurs acceptés, confirmer la CI et la recette connectée sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier après restauration les protections de la galerie et des avis lors d’une attribution | 15 écarts refusés, quatre schémas antérieurs acceptés et 13 comparaisons du nº 35 réussies, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | attendre la décision de revendication ou de transfert avant de publier un avis et indiquer la gestion sur le reçu privé | 24 écritures vérifiées par version sur 075 et 19 comparaisons du nº 35, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | empêcher le retour d’une ancienne couverture après changement de titulaire ou retour arrière de l’API | migration 074 et double transfert vérifiés, 16 écritures concurrentes et 19 comparaisons du nº 35 en recette, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | protéger la couverture de galerie lors du transfert de gestion | quatre choix périmés annulés, 24 interruptions et treize comparaisons du nº 35 en recette, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | refuser les inscriptions tardives et distinguer les interruptions avant inscription ou annulation | quatre courses et 36 interruptions vérifiées en recette, dix comparaisons du nº 35 stables, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | protéger les réglages de liste et de réservations pendant un transfert | quatre écritures périmées annulées, 32 interruptions et dix comparaisons du nº 35 vérifiées, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | protéger la décision de liste d’attente pendant un transfert de gestion | ancien titulaire refusé après attente sous verrou en Web et natif, reprise vérifiée avec le nº 35, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | protéger la première publication pendant un transfert et vérifier le fil avant insertion | deux publications de l’ancien titulaire annulées en recette, 31 interruptions vérifiées et nº 35 stable, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier les reçus de modification et de retrait des actualités après attribution | deux écritures sans relecture et deux faux 403 corrigés, transfert concurrent et nº 35 vérifiés en recette, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | protéger le reçu du bouton d’action après attribution | insertion sans relecture et faux 403 reproduits puis corrigés sur HTTP Web et natif, nº 35 stable après transfert et retour arrière, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | préserver les reçus de correction et de publication du menu après attribution | deux faux 404 reproduits puis corrigés sur HTTP Web et natif, nº 35 stable après transfert et retour arrière, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | distinguer une création de brouillon de menu non tentée d’une interruption de lecture du reçu | reçu exact conservé en panne de création, contrôle Web et natif réussi, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | conserver la lecture du statut d’activité pendant une interruption d’écriture après attribution | quatre attributions et deux transferts vérifiés, lecture 200 et modification 503 sur panne d’écriture, vérifier la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | distinguer les interruptions de lecture de la fiche et des préférences des écritures non tentées | 66 écarts corrigés sur HTTP Web et natif, contrôles du retrait et de la visibilité réussis en recette, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | préserver la lecture du suivi et signaler les dépendances indisponibles sur les deux routes de santé | contrat no-store rétabli, liste d’attente, 42 interruptions et 96 contrôles de session vérifiés, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | distinguer une interruption du catalogue ou du statut de revendication d’une perte de gestion | 60 lectures interrompues, 64 refus de session et reprise sur deux comptes vérifiés en recette Web et native, contrôler la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | reprendre les horaires, catégories, historique, commodités et attributs après interruption | 52 interruptions d’écriture et 22 de lecture sur neuf rubriques Web et natives, contrôler la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | reprendre la gestion des coordonnées et de l’adresse après interruption | 79 tests ciblés réussis et 28 interruptions sur profil, coordonnées et adresse en recette Web et native, vérifier la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | reprendre la gestion du profil après attribution et interruption | 14 interruptions d’écriture et 2 de lecture sur les contrats Web et natif, 222 tests ciblés réussis, vérifier la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | reprendre le retrait d’une revendication après interruption | 12 interruptions Web et natives et 325 tests ciblés réussis, reçu relu sans double retrait sur fiches visibles et masquées, vérifier la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | reprendre le dépôt de transfert et le reçu initial après interruption | 52 tests ciblés et reprise Web et native sur PostgreSQL isolé, dépôt unique et reçu retrouvé après navigation, vérifier la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | reprendre une décision de transfert ou la lecture de son reçu après interruption | 20 interruptions vérifiées sur PostgreSQL et reprise sans double envoi sous Chromium, contrôler la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | distinguer une décision non lancée d’une réponse perdue après attribution | 18 interruptions et 715 tests ciblés réussis, reprise explicite sous Chromium sans double décision, vérifier la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | conserver la référence de dépôt après perte de réponse et indisponibilité de la revendication | doublon reproduit puis évité en recette, 16 interruptions Web et natives et 708 tests ciblés réussis, vérifier la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | distinguer une interruption de lecture de la file ou du reçu d’une perte de rôle administrateur | 708 tests ciblés réussis, reprise Web et native sur PostgreSQL isolé, vérifier les contrôles sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | distinguer une interruption du suivi des revendications d’une perte de session et vérifier la gestion dans les pages du demandeur | 607 tests ciblés réussis, reprise sur 22 demandes et nº 35 conservé après retrait et attribution, six ordres compatibles hors journal, suivre la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | distinguer une file de transferts indisponible du refus de rôle et vérifier la pagination | 310 tests ciblés réussis, 101 demandes et deux transferts successifs sans perte du nº 35, suivre la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier l’historique des décisions et le nº 35 après attribution et changement de nom | deux faux positifs corrigés, deux historiques administrateur isolés, six consultations et deux retraits conservés, 259 tests ciblés réussis, vérifier la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | signaler l’indisponibilité des reçus liés aux deux routes de santé et vérifier la reprise du nº 35 | quatre faux positifs corrigés, deux archives incomplètes refusées, 225 tests ciblés et 13 tests du registre réussis, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier le rattachement du dépôt à son retrait après plusieurs revendications sur une fiche | deux faux positifs reproduits puis refusés, anciennes lectures préservées, 225 tests ciblés et 13 du registre réussis, vérifier la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | contrôler la consultation et le retrait nº 35 pour les deux comptes sur chaque origine de recette et refuser les doublons ou plus de 25 visites visibles | quatre faux positifs reproduits puis corrigés, 143 tests ciblés réussis, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | éviter une confirmation de gestion périmée pendant la relecture du dépôt ou de la file après transfert | trois confirmations périmées reproduites puis refusées pendant trois transferts isolés, 128 tests ciblés et 132 intégrés réussis, suivre la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier les rôles de la console et les brouillons de menu après restauration | 10 archives altérées refusées, 2 témoins acceptés et 3 rôles relus sur base vierge, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | distinguer la décision du droit de gestion après transfert et publier le droit actuel dans le suivi API | 2 échecs corrigés, 189 tests ciblés réussis et transfert validé en recette intégrée, vérifier la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier le reçu de revendication après retrait et nouveau dépôt | 13 échecs corrigés, 125 tests et trois parcours PostgreSQL réussis, contrôler la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier en lecture seule le reçu du dépôt approuvé, les neuf sections et le refus anonyme | trois refus mal validés corrigés, 114 tests et trois rôles sur deux domaines simulés réussis, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier la création de fiches et les reçus par colonne avant et après restauration | six archives incomplètes refusées, droits équivalents et base historique acceptés, deux routes de santé et 38 tests réussis, confirmer la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | relire les droits après annulation d’une réponse concurrente | 5 échecs corrigés, 21 tests Node passés, transfert 403 et fiche modifiée 409 confirmés sous PostgreSQL, vérifier la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | comparer la version de l’avis avant la réponse du gestionnaire | deux écrasements reproduits, un seul PUT concurrent accepté en recette PostgreSQL, contrôler la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier le compte lors de la création historique et de la lecture du détail | 201 et 200 croisés reproduits puis 409 sans consommation du quota, deux parcours PostgreSQL et 39 tests passés, confirmer la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | valider les anciennes commodités de la fiche avant comparaison dans PostgreSQL | cinq erreurs 500 devenues 400, anciennes valeurs valides et horaires préservés, confirmer la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | préparer les archives altérées à partir de copies isolées de la restauration vérifiée après expiration des 12 minutes de CI | deux témoins acceptés, cinq écarts et deux échecs de préparation contrôlés, confirmer la CI complète sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier les reçus de transfert restaurés et la persistance des retraits opposés nº 35 | trois archives altérées désormais refusées, cinq pertes simulées détectées par configuration, confirmer reprise PostgreSQL et CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | refuser les notes spéciales tronquées et les versions d’horaires illisibles sans altérer les données héritées | cinq erreurs 500 devenues 400, deux suites API réussies, confirmer la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | aligner npm sur la CI pour la pagination des transferts de gestion | échec de la deuxième page reproduit puis 266 tests ciblés réussis, vérifier les contrôles et la recette sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | invalider l’attribution au retour sur la console après un transfert dans un autre onglet, même en cas de réponse tardive | 5 échecs reproduits puis 401 tests ciblés réussis, confirmer la CI et la recette intégrée sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | aligner le reçu de revendication, la file des transferts et le type des services commerçants sur la nº 531 après huit échecs et TS2345 | 293 tests ciblés réussis, vérifier les trois PR ensemble et les retraits nº 35 sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | contrôler les fonctions de gestion restaurées après transfert, six écarts reproduits puis refusés et trois archives fidèles acceptées en recette | confirmer la CI et maintenir le gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | refuser les liaisons de compte ambiguës du profil et des préférences, tester les anciens formulaires après transfert et la reconnexion nº 35 | confirmer les contrôles sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | contrôler après restauration les politiques des fiches, avis, profils, actualités et catégories ainsi que la vue effective, neuf copies altérées refusées et deux sauvegardes conformes acceptées | suivre la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | préserver la relecture du refus sans rouvrir la demande et vérifier les règles de sécurité des préférences restaurées, 241 tests ciblés et trois archives altérées refusées | suivre la CI et maintenir le gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | rendre les transferts compatibles avec 071 et relire les premières demandes après un changement de version ou de motif, 24 échecs reproduits puis 268 tests ciblés réussis | livrer la console compatible puis les migrations et l’API après levée du gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | lier approbation et refus à la première revendication examinée, 21 conflits et trois attentes concurrentes vérifiés, neuf tests Web ajoutés | après levée du gel VPS2, publier la console et appliquer 072 avant l’API
+
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | refuser les décisions de transfert périmées sous verrou, 8 conflits, 2 attentes concurrentes et compatibilité du test avec le retrait nº 528 vérifiés | appliquer la migration 071 avant l’API après levée du gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier les contenus restaurés et les droits de publication après transfert, 13 écarts reproduits et détectés et 21 retraits de droits vérifiés | attendre la levée du gel VPS2, puis vérifier les deux domaines
+
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier la session sur la fiche relue depuis une revendication et conserver le lien public | 18 lectures navigateur et natif, décisions et retrait validés en recette, suivre la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | retirer le bouton de vitrine des fiches masquées ou fermées définitivement sur le lien direct | tests API navigateur et natif, gestion et revendications réussis, suivre la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | aligner la visibilité des demandes sans historique et vérifier les règles après restauration | migration 070, contrats Web et natifs et 8 archives périmées vérifiés, suivre la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | aligner le lien direct et le catalogue sans dépendre du droit de lecture des avis | régression 403 corrigée, 102 avis et permissions vérifiés, suivre la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | aligner le suivi et le reçu administrateur sur la visibilité dans l’annuaire et refuser les paramètres de compte répétés sur les revendications | migration 069, 21 demandes et contrats natifs et Web vérifiés en recette, suivre la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | comparer les avis, les réponses et les règles de publication après restauration | dix archives altérées refusées et deux versions vérifiées, suivre la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier la visibilité de l’avis et attendre la fin du transfert avant de publier une réponse | migration 068, refus 403 et 404 validés en recette, suivre la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | masquer les noms hors annuaire dans l’historique privé des revendications, sans perdre les décisions ni la pagination | migration 067 et reçus vérifiés en recette, suivre la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier le catalogue complet proposé au titulaire après restauration, y compris les catégories non attribuées et leur ordre | copie intacte acceptée et sept altérations détectées, confirmer la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | refuser une approbation accompagnée d’un motif de refus | 149 requêtes de recette réussies, vérifier la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier les droits de consultation et de retrait des préférences après restauration | 20 archives et 2 comptes vérifiés en recette, confirmer la CI et maintenir le brouillon sous gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier les lectures des fiches avant livraison et après restauration | 66 retraits de droits détectés et 12 archives altérées refusées en recette, contrôler la CI et conserver le brouillon sous gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier les droits nécessaires aux reçus et à la gestion lors de la restauration | neuf archives altérées refusées, versions à 6 et 22 migrations restaurées, confirmer la CI et maintenir le brouillon sous gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier les reçus de création après restauration pour éviter les doublons | sept archives altérées refusées en recette, confirmer la CI sous gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | refuser le texte invalide avant création, modification du récit et inscription sur la liste | vérifier les reçus et les parcours connectés en CI sous gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | détecter les droits manquants pour ouvrir une fiche, décider une revendication et gérer la file | vérifier les deux parcours de mise à niveau en CI et maintenir le brouillon sous gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | contrôler les réglages d’accueil et le statut des demandes après restauration | vérifier la CI et maintenir le brouillon sous gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier le verrouillage du reçu pendant le rechargement de la file administrative après navigation | confirmer la CI et maintenir le brouillon sous gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier les rubriques commerçant, la visibilité des décisions et les reçus de transfert après restauration | confirmer la CI et maintenir le brouillon sous gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | protéger les comptes, les reçus et la visibilité des demandes après restauration | contrôler la CI et maintenir le brouillon sous gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier la disponibilité des fiches et le contenu visible des consultations après restauration | contrôler la CI et maintenir le brouillon sous gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | refuser la disponibilité sans les droits de connexion, de session, de lecture des rôles et de la console | vérifier la CI et maintenir le brouillon sous gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | refuser les restaurations qui changent les catégories des fiches gérées malgré des décomptes identiques | vérifier la CI et maintenir le brouillon sous gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | refuser une restauration qui altère l’adresse ou le repère de la fiche gérée à décomptes constants | confirmer la CI et maintenir le brouillon sous gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | accepter les adresses complètes en JSON échappé et protéger le repère si le texte est invalide après approbation | vérifier la CI et maintenir le brouillon sous gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | retrouver les reçus exacts après retour arrière et reprise, distinguer retrait et nouvelle demande | surveiller la CI et conserver le brouillon sous gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier le nom et la description des fiches gérées après restauration, même à décomptes constants | confirmer la CI et maintenir le brouillon sous gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-api-restore-readiness | recette PostgreSQL 17 isolée réussie | vérifier les revendications Unicode, les droits de gestion et la restauration des préférences #35 | attendre la CI et la levée du gel VPS2 avant toute fusion, puis vérifier les deux domaines
+
 2026-12-20 | Codex | PR #500 | diagnostic réaligné sur #526 | préserver le journal des favoris et les critères de comparaison des SHA et du 401 JSON | vérifier la publication par la voie Coolify existante avant fusion
 
 2026-12-20 | Codex | codex/qmaps-recover-stalled-bookmark-requests | défauts reproduits, 333 tests ciblés et Chromium autonome et Classic verts | reprendre les favoris après un contrôle, une écriture ou une relecture suspendus | confirmer la CI puis les versions Web et API servies

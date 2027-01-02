@@ -20,7 +20,7 @@ async function request(path, method = "GET", token, body, status = 200) {
   const r = await fetch(api + path, {
     method,
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: Buffer.isBuffer(body) ? body : JSON.stringify(body),
     redirect: "error",
   });
   assert.equal(r.status, status, method + " " + path);

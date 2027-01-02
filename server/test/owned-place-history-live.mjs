@@ -86,6 +86,24 @@ export async function verifyOwnedPlaceHistory({ localApi, place, owner, observer
   assert.deepEqual(await read(), correctedStory);
   assert.deepEqual(await save(null, null, correctedStory), cleared);
 
+  // A genuine U+FFFD is valid text. A bad wire byte must neither turn
+  // into that character nor match it in the expected revision.
+  const literal = "Québec \uFFFD";
+  const revision = { founding_year: 1985, business_history: literal };
+  const exact = await save(1985, literal, cleared);
+  assert.equal(exact.business_history, literal);
+  for (const change of [
+    { ...revision, business_history: "Histoire !", expected: revision },
+    { ...revision, founding_year: 1986, expected: { ...revision, business_history: "Québec !" } },
+  ]) {
+    const json = Buffer.from(JSON.stringify(change));
+    json[json.indexOf("!")] = 0xff;
+    await request(guarded, { ...auth, method: "PUT", json, status: 400 });
+    assert.deepEqual(await read(), exact);
+    assert.equal((await request(canonicalDetail)).business_history, literal);
+  }
+  assert.deepEqual(await save(null, null, exact), cleared);
+
   const fullStory = "🍁".repeat(2000);
   const replacementStory = "🏪".repeat(2000);
   const full = await save(1985, fullStory, cleared);

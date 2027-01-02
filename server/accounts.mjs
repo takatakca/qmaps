@@ -16,10 +16,11 @@ export class ApiError extends Error {
     this.status = status;
   }
 }
-export async function transaction(pool, fn, { readOnly = false } = {}) {
+export async function transaction(pool, fn, { readOnly = false, repeatableRead = false } = {}) {
   const db = await pool.connect();
   try {
-    await db.query(readOnly ? "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY" : "BEGIN");
+    await db.query(readOnly ? "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY" :
+      repeatableRead ? "BEGIN ISOLATION LEVEL REPEATABLE READ" : "BEGIN");
     const result = await fn(db);
     await db.query("COMMIT");
     return result;

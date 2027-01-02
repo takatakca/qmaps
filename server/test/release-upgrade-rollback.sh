@@ -151,7 +151,30 @@ before=$(ledger)
 check_ledger "$baseline" "$before"
 printf 'QMAPS baseline migration receipts: %s\n' "$(printf '%s\n' "$before" | wc -l)"
 [[ $(schema_marker) == f ]] || fail "Baseline already has the candidate schema marker"
+if [[ $QMAPS_UPGRADE_BASELINE_HAS_CLAIMS == 1 ]]; then
+  # Keep the withdrawal independent of the listing used for the approval.
+  QMAPS_UPGRADE_RETRY_PLACE=$(execute_sql "insert into public.businesses(name,address,city,is_active,is_claimed)
+    values ('Fiche de recette du retrait','Adresse de recette','Laval',true,false) returning id")
+  [[ $QMAPS_UPGRADE_RETRY_PLACE =~ ^[0-9a-f-]{36}$ ]] || fail "Missing disposable retry listing"
+  export QMAPS_UPGRADE_RETRY_PLACE
+fi
 check_api baseline "$old_image_id"
+# Check the candidate verifier against the populated baseline before any
+# upgrade. Keep both the temporary archive and the restore in this QA stack.
+run "Verify the pre-upgrade archive with the candidate restore checks" \
+  compose exec -T qmaps-db sh -ec '
+    archive=$(mktemp)
+    cleanup_archive() { rm -f -- "$archive"; }
+    trap cleanup_archive EXIT
+    pg_dump -h /var/run/postgresql -U postgres -d qmaps -Fc -f "$archive" </dev/null
+    sh -s -- "$archive"
+  ' < "$candidate/server/db/verify-backup.sh"
+if [[ $QMAPS_UPGRADE_BASELINE_HAS_CLAIMS == 1 ]]; then
+  QMAPS_UPGRADE_ORIGINAL_CLAIM=$(execute_sql "select id from public.business_claim_requests
+    where business_id='$QMAPS_UPGRADE_RETRY_PLACE' and status='pending' and submission_id is not null")
+  [[ $QMAPS_UPGRADE_ORIGINAL_CLAIM =~ ^[0-9a-f-]{36}$ ]] || fail "Expected one pre-migration submission"
+  export QMAPS_UPGRADE_ORIGINAL_CLAIM
+fi
 # Prove the guard is installed on the original volume, not inherited from a fresh image.
 [[ $(execute_sql "select to_regnamespace('qmaps_closure_private') is null") == t ]] || fail "Baseline unexpectedly contains closure attestation schema"
 execute_sql "insert into public.account_deletion_requests(id,user_id,status) values ('e2222222-2222-4222-8222-222222222229','e1111111-1111-4111-8111-111111111119','completed')" >/dev/null
@@ -206,6 +229,29 @@ INSERT INTO public.reviews (business_id,user_id,rating,moderation_status) VALUES
 SQL
 )
 execute_sql "$rating_fixtures" >/dev/null
+
+# Legacy API images use the stored cover flag directly. Seed one stale and
+# one valid link on the first two rating fixtures before the upgrade.
+execute_sql "
+  UPDATE public.businesses SET owner_user_id='f7630000-0000-4000-8000-000000000010'
+    WHERE id IN ('f7630000-0000-4000-8000-000000000001','f7630000-0000-4000-8000-000000000002');
+  INSERT INTO qmaps_private.media (id,business_id,user_id,mime,data)
+    SELECT id,id,owner_user_id,'image/png',
+      decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5+sAAAAASUVORK5CYII=', 'base64')
+    FROM public.businesses WHERE id IN ('f7630000-0000-4000-8000-000000000001','f7630000-0000-4000-8000-000000000002');
+  INSERT INTO qmaps_private.gallery_covers (business_id,photo_id)
+    SELECT business_id,id FROM qmaps_private.media WHERE user_id='f7630000-0000-4000-8000-000000000010';
+  UPDATE public.businesses SET owner_user_id='f7630000-0000-4000-8000-000000000011'
+    WHERE id='f7630000-0000-4000-8000-000000000001';" >/dev/null
+cover_receipt() {
+  execute_sql "SELECT concat_ws(':',count(*),count(c.photo_id) FILTER (WHERE m.user_id<>b.owner_user_id),
+    count(c.photo_id) FILTER (WHERE m.user_id=b.owner_user_id))
+    FROM qmaps_private.media m JOIN public.businesses b ON b.id=m.business_id
+    LEFT JOIN qmaps_private.gallery_covers c ON c.photo_id=m.id AND c.business_id=m.business_id
+    WHERE m.user_id='f7630000-0000-4000-8000-000000000010'"
+}
+[[ $(cover_receipt) == '2:1:1' ]] || fail "Expected one stale and one valid cover before migration"
+
 rating_receipt() {
   execute_sql "SELECT string_agg(concat_ws(':',avg_rating,reviews_count),';' ORDER BY id)
     || '/' || count(*) FILTER (WHERE id='f7630000-0000-4000-8000-000000000003'
@@ -274,6 +320,7 @@ before_count=$(printf '%s\n' "$before" | wc -l)
 corrected_ratings='5.00:1;0.00:0;4.20:19/1/3'
 [[ $(rating_receipt) == "$corrected_ratings" ]] ||
   fail "The upgrade failed to reconcile preexisting public ratings while preserving review rows and unrelated imported totals"
+[[ $(cover_receipt) == '2:0:1' ]] || fail "Upgrade must preserve both photos and only the current owner's choice"
 run "Confirm migration replay is a no-op" compose run --rm --no-deps qmaps-migrate
 check_database
 [[ $(ledger) == "$after" ]] || fail "Migration replay changed the applied ledger"
@@ -314,12 +361,181 @@ check_schema_grant() {
   [[ $grant_check == 0 ]] || fail "The candidate advertised readiness without $label"
   node "$candidate/server/test/schema-readiness-live.mjs" ready
 }
-check_schema_grant 'the receipt INSERT grant' \
-  'revoke insert on qmaps_private.place_creation_requests from qmaps_gateway' \
-  'grant insert on qmaps_private.place_creation_requests to qmaps_gateway'
+check_schema_grant 'the review attribution check for ordinary writes' \
+  'alter table public.reviews enable replica trigger qmaps_check_review_attribution' \
+  'alter table public.reviews enable trigger qmaps_check_review_attribution'
+check_schema_grant 'the cover cleanup on owner change' \
+  'alter table public.businesses disable trigger qmaps_clear_transferred_cover' \
+  'alter table public.businesses enable trigger qmaps_clear_transferred_cover'
+check_schema_grant 'the cover ownership check for ordinary writes' \
+  'alter table qmaps_private.gallery_covers enable replica trigger qmaps_check_cover_owner' \
+  'alter table qmaps_private.gallery_covers enable trigger qmaps_check_cover_owner'
+# Session lookup and the admin totals use the gateway directly. The role
+# lookup in /me and /console runs under the scoped authenticated role.
+for relation in sessions attempts; do
+  for privilege in select insert delete; do
+    check_schema_grant "the gateway $relation $privilege grant" \
+      "revoke $privilege on qmaps_private.$relation from qmaps_gateway" \
+      "grant $privilege on qmaps_private.$relation to qmaps_gateway"
+  done
+done
+for relation in accounts attempts; do
+  check_schema_grant "the gateway $relation UPDATE grant" \
+    "revoke update on qmaps_private.$relation from qmaps_gateway" \
+    "grant update on qmaps_private.$relation to qmaps_gateway"
+done
+check_schema_grant 'the gateway active listing count' \
+  'revoke select (is_active) on public.businesses from qmaps_gateway' \
+  'grant select (is_active) on public.businesses to qmaps_gateway'
+check_schema_grant 'the gateway media count' \
+  'revoke select on qmaps_private.media from qmaps_gateway' \
+  'grant select on qmaps_private.media to qmaps_gateway'
+check_schema_grant 'the authenticated role lookup' \
+  'revoke select on public.user_roles from authenticated' \
+  'grant select on public.user_roles to authenticated'
+# A partial SELECT cannot validate a session or identify an administrator.
+# Check both directions without changing the default grants in migrations.
+execute_sql 'revoke select on qmaps_private.sessions from qmaps_gateway;
+  grant select (token_hash,user_id,expires_at) on qmaps_private.sessions to qmaps_gateway;
+  revoke select on public.user_roles from authenticated;
+  grant select (user_id,role) on public.user_roles to authenticated' >/dev/null
+check_schema_grant 'the session expiry column' \
+  'revoke select (expires_at) on qmaps_private.sessions from qmaps_gateway' \
+  'grant select (expires_at) on qmaps_private.sessions to qmaps_gateway'
+check_schema_grant 'the scoped role column' \
+  'revoke select (role) on public.user_roles from authenticated' \
+  'grant select (role) on public.user_roles to authenticated'
+execute_sql 'revoke select (token_hash,user_id,expires_at) on qmaps_private.sessions from qmaps_gateway;
+  grant select on qmaps_private.sessions to qmaps_gateway;
+  revoke select (user_id,role) on public.user_roles from authenticated;
+  grant select on public.user_roles to authenticated' >/dev/null
+printf '%s\n' 'Both health aliases require the login, session, role lookup and admin console grants.'
+
+# Public place reads and scoped decisions both resolve auth.uid() and check
+# roles. The gateway itself needs schema access to resolve those functions.
+for db_role in anon authenticated qmaps_gateway; do
+  check_schema_grant "$db_role access to the auth schema" \
+    "revoke usage on schema auth from $db_role" \
+    "grant usage on schema auth to $db_role"
+done
+# Listing visibility is evaluated directly under each role. These two
+# routines have explicit grants, unlike the default grants checked below.
+for signature in 'public.qmaps_is_demo_place(uuid,text)' 'public.qmaps_can_see_publisher(uuid)'; do
+  for db_role in anon authenticated; do
+    check_schema_grant "$db_role execution of $signature" \
+      "revoke execute on function $signature from $db_role" \
+      "grant execute on function $signature to $db_role"
+  done
+done
+for signature in 'auth.uid()' 'public.has_role(uuid,public.app_role)'; do
+  # The fixture grants EXECUTE via PUBLIC. Split it to test each role alone.
+  [[ $(execute_sql "select proacl is null from pg_proc where oid=to_regprocedure('$signature')") == t ]] \
+    || fail "Expected default grants on $signature in the disposable database"
+  execute_sql "grant execute on function $signature to anon, authenticated;
+    revoke execute on function $signature from public" >/dev/null
+  for db_role in anon authenticated; do
+    check_schema_grant "$db_role execution of $signature" \
+      "revoke execute on function $signature from $db_role" \
+      "grant execute on function $signature to $db_role"
+  done
+  execute_sql "grant execute on function $signature to public;
+    revoke execute on function $signature from anon, authenticated" >/dev/null
+done
+
+# The feed always runs as anon. A signed-in listing needs link_url but does
+# not order posts. Creating a post with a request ID writes id, not link_url.
+content_columns='id,business_id,kind,title,body,is_published'
+IFS=, read -r -a post_columns <<< "$content_columns"
+execute_sql "revoke select on public.business_content from anon,authenticated;
+  grant select ($content_columns,link_url,created_at) on public.business_content to anon;
+  grant select ($content_columns,link_url) on public.business_content to authenticated;
+  revoke insert (link_url) on public.business_content from authenticated" >/dev/null
+node "$candidate/server/test/schema-readiness-live.mjs" ready
+for db_role in anon authenticated; do
+  for column in "${post_columns[@]}" link_url; do
+    check_schema_grant "$db_role content SELECT on $column" \
+      "revoke select ($column) on public.business_content from $db_role" \
+      "grant select ($column) on public.business_content to $db_role"
+  done
+done
+check_schema_grant 'the public post feed timestamp' \
+  'revoke select (created_at) on public.business_content from anon' \
+  'grant select (created_at) on public.business_content to anon'
+for column in "${post_columns[@]}"; do
+  check_schema_grant "the owner post INSERT on $column" \
+    "revoke insert ($column) on public.business_content from authenticated" \
+    "grant insert ($column) on public.business_content to authenticated"
+done
+execute_sql "revoke select ($content_columns,link_url,created_at) on public.business_content from anon,authenticated;
+  grant select on public.business_content to anon,authenticated;
+  grant insert (link_url) on public.business_content to authenticated" >/dev/null
+node "$candidate/server/test/schema-readiness-live.mjs" ready
+printf '%s\n' 'Both health aliases require the listing action, public post feed and owner post grants.'
+
+# Settings are read anonymously and also by the policy for joining a queue.
+for db_role in anon authenticated; do
+  check_schema_grant "$db_role service settings read" \
+    "revoke select on public.guest_services from $db_role" \
+    "grant select on public.guest_services to $db_role"
+done
+for privilege in insert update; do
+  check_schema_grant "the owner waitlist $privilege grant" \
+    "revoke $privilege (waitlist) on public.guest_services from authenticated" \
+    "grant $privilege (waitlist) on public.guest_services to authenticated"
+done
+check_schema_grant 'the guest name write' \
+  'revoke insert (guest_name) on public.guest_requests from authenticated' \
+  'grant insert (guest_name) on public.guest_requests to authenticated'
+check_schema_grant 'the waitlist transition' \
+  'revoke update (status) on public.guest_requests from authenticated' \
+  'grant update (status) on public.guest_requests to authenticated'
+# Only the reservation flow uses requested_time.
+execute_sql 'revoke select on public.guest_requests from authenticated;
+  grant select (id,business_id,user_id,kind,guest_name,party_size,status,created_at) on public.guest_requests to authenticated' >/dev/null
+node "$candidate/server/test/schema-readiness-live.mjs" ready
+check_schema_grant 'the queue timestamp read' \
+  'revoke select (created_at) on public.guest_requests from authenticated' \
+  'grant select (created_at) on public.guest_requests to authenticated'
+execute_sql 'revoke select (id,business_id,user_id,kind,guest_name,party_size,status,created_at) on public.guest_requests from authenticated;
+  grant select on public.guest_requests to authenticated' >/dev/null
+printf '%s\n' 'Both health aliases require the public listing, claim decision and waitlist grants.'
+
+for column in name city address owner_user_id; do
+  check_schema_grant "the listing creation $column INSERT grant" \
+    "revoke insert ($column) on public.businesses from authenticated" \
+    "grant insert ($column) on public.businesses to authenticated"
+done
+# Complete column grants suffice for both creation and exact receipt replay.
+receipt_columns='user_id,request_id,place_id,payload_hash,name,city'
+execute_sql "revoke select,insert on qmaps_private.place_creation_requests from qmaps_gateway;
+  grant select ($receipt_columns),insert ($receipt_columns) on qmaps_private.place_creation_requests to qmaps_gateway" >/dev/null
+node "$candidate/server/test/schema-readiness-live.mjs" ready
+for privilege in select insert; do
+  for column in user_id request_id place_id payload_hash name city; do
+    check_schema_grant "the creation receipt $column $privilege grant" \
+      "revoke $privilege ($column) on qmaps_private.place_creation_requests from qmaps_gateway" \
+      "grant $privilege ($column) on qmaps_private.place_creation_requests to qmaps_gateway"
+  done
+done
+execute_sql "revoke select ($receipt_columns),insert ($receipt_columns) on qmaps_private.place_creation_requests from qmaps_gateway;
+  grant select,insert on qmaps_private.place_creation_requests to qmaps_gateway" >/dev/null
 check_schema_grant 'the authenticated claim-history EXECUTE grant' \
   'revoke execute on function public.qmaps_own_place_claim_history(uuid) from authenticated' \
   'grant execute on function public.qmaps_own_place_claim_history(uuid) to authenticated'
+# Test each claim operation independently of the receipt and history grants.
+for signature in \
+  'public.qmaps_place_claim_state(uuid)' \
+  'public.qmaps_submit_place_claim(uuid,text,text,text)' \
+  'public.qmaps_pending_place_claims_with_availability()' \
+  'public.qmaps_reviewable_place_claims(uuid)' \
+  'public.qmaps_decide_reviewed_place_claim(uuid,text,text,text)' \
+  'public.qmaps_read_place_claim_decision(uuid)' \
+  'public.qmaps_decide_place_claim(uuid,text,boolean)'
+do
+  check_schema_grant "the claim operation $signature EXECUTE grant" \
+    "revoke execute on function $signature from authenticated" \
+    "grant execute on function $signature to authenticated"
+done
 check_schema_grant 'the compatible profile EXECUTE grant' \
   'revoke execute on function public.qmaps_edit_owned_place_profile(uuid,text,text) from authenticated' \
   'grant execute on function public.qmaps_edit_owned_place_profile(uuid,text,text) to authenticated'
@@ -340,19 +556,23 @@ for signature in \
   'public.qmaps_set_owned_place_hours_guarded(uuid,jsonb,text,jsonb)' \
   'public.qmaps_set_owned_place_special_hours_guarded(uuid,jsonb,jsonb)' \
   'public.qmaps_set_owned_place_history_guarded(uuid,integer,text,integer,text)' \
+  'public.qmaps_set_owned_place_amenities_guarded(uuid,jsonb,text[],jsonb,jsonb,text[])' \
   'public.qmaps_set_owned_place_attributes_guarded(uuid,text[],text[],text[],text[],text[],text[])'
 do
   check_schema_grant "the guarded listing section $signature EXECUTE grant" \
     "revoke execute on function $signature from authenticated" \
     "grant execute on function $signature to authenticated"
 done
-printf '%s\n' 'Both health aliases require all seven guarded owner editor section grants.'
+printf '%s\n' 'Both health aliases require all eight guarded owner editor section grants.'
 check_schema_grant 'the claim submission receipt EXECUTE grant' \
   'revoke execute on function public.qmaps_submit_place_claim_with_receipt(uuid,text,text,text,uuid) from authenticated' \
   'grant execute on function public.qmaps_submit_place_claim_with_receipt(uuid,text,text,text,uuid) to authenticated'
 check_schema_grant 'the exact claim submission receipt read EXECUTE grant' \
   'revoke execute on function public.qmaps_read_place_claim_submission(uuid,uuid) from authenticated' \
   'grant execute on function public.qmaps_read_place_claim_submission(uuid,uuid) to authenticated'
+check_schema_grant 'the withdrawal receipt linked to its submission' \
+  'revoke execute on function public.qmaps_read_place_claim_withdrawal_by_submission(uuid,uuid,uuid) from authenticated' \
+  'grant execute on function public.qmaps_read_place_claim_withdrawal_by_submission(uuid,uuid,uuid) to authenticated'
 check_schema_grant 'the coded claim rejection EXECUTE grant' \
   'revoke execute on function public.qmaps_reject_place_claim_with_code(uuid,text) from authenticated' \
   'grant execute on function public.qmaps_reject_place_claim_with_code(uuid,text) to authenticated'
@@ -428,6 +648,12 @@ check_schema_grant 'the exact owner transfer receipt EXECUTE grant' \
 check_schema_grant 'the guarded owner transfer decision EXECUTE grant' \
   'revoke execute on function public.qmaps_decide_standalone_owner_transfer(uuid,uuid,uuid,uuid,text,text) from authenticated' \
   'grant execute on function public.qmaps_decide_standalone_owner_transfer(uuid,uuid,uuid,uuid,text,text) to authenticated'
+check_schema_grant 'the transfer review version EXECUTE grant' \
+  'revoke execute on function public.qmaps_owner_transfer_review_version(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean) from authenticated' \
+  'grant execute on function public.qmaps_owner_transfer_review_version(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean) to authenticated'
+check_schema_grant 'the reviewed transfer decision EXECUTE grant' \
+  'revoke execute on function public.qmaps_decide_reviewed_owner_transfer(uuid,uuid,uuid,uuid,text,text,text) from authenticated' \
+  'grant execute on function public.qmaps_decide_reviewed_owner_transfer(uuid,uuid,uuid,uuid,text,text,text) to authenticated'
 check_schema_grant 'the owner transfer initiation receipt EXECUTE grant' \
   'revoke execute on function public.qmaps_read_owner_transfer_initiation(uuid) from authenticated' \
   'grant execute on function public.qmaps_read_owner_transfer_initiation(uuid) to authenticated'
@@ -440,28 +666,51 @@ check_schema_grant 'the owner subscription read EXECUTE grant' \
   'grant execute on function public.qmaps_read_owned_place_subscription(uuid) to authenticated'
 printf '%s\n' 'Both health aliases require the authenticated owner subscription read.'
 
-# The scoped catalogue and editor read businesses as authenticated. Verify
-# that grants on their exact columns suffice without a table-wide SELECT.
-owner_columns='id,name,city,owner_user_id,description,is_active,status,phone,website,address,region,postal_code,latitude,longitude,hours_json,hours,special_hours,founding_year,business_history,attributes,amenities,payment_methods,languages,accessibility'
+# Category editor and directory preferences, including the security-invoker view.
+for relation in business_categories categories qmaps_effective_directory_categories; do
+  check_schema_grant "the authenticated $relation SELECT grant" \
+    "revoke select on public.$relation from authenticated" \
+    "grant select on public.$relation to authenticated"
+done
+for column in business_id category_id; do
+  check_schema_grant "the verified category $column SELECT grant" \
+    "revoke select ($column) on public.qmaps_verified_restaurant_categories from authenticated" \
+    "grant select ($column) on public.qmaps_verified_restaurant_categories to authenticated"
+done
+for privilege in select insert update; do
+  check_schema_grant "the directory preferences $privilege grant" \
+    "revoke $privilege on public.qmaps_directory_preferences from authenticated" \
+    "grant $privilege on public.qmaps_directory_preferences to authenticated"
+done
+check_schema_grant 'the verified restaurant visibility EXECUTE grant' \
+  'revoke execute on function public.qmaps_show_verified_restaurant_category(uuid,text,text) from authenticated' \
+  'grant execute on function public.qmaps_show_verified_restaurant_category(uuid,text,text) to authenticated'
+
+# The public listing, directory and owner editor work with column grants.
+# Neither a table-wide grant nor access to unrelated columns is required.
+owner_columns='id,name,city,owner_user_id,description,is_active,status,phone,website,address,region,postal_code,latitude,longitude,hours_json,hours,special_hours,founding_year,business_history,attributes,amenities,payment_methods,languages,accessibility,is_claimed,price_level,avg_rating,reviews_count,is_open,image_url,photos,created_at,location'
 owner_columns_check=0
 missing_column_failures=()
-execute_sql "revoke select on public.businesses from authenticated;
-  grant select ($owner_columns) on public.businesses to authenticated" >/dev/null
+execute_sql "revoke select on public.businesses from anon,authenticated;
+  grant select ($owner_columns) on public.businesses to anon,authenticated" >/dev/null
 {
   node "$candidate/server/test/schema-readiness-live.mjs" ready &&
     node "$candidate/server/test/release-upgrade-fixture.mjs" owner-columns "$qa/fixture.json"
 } || owner_columns_check=$?
-for column in description is_active status phone address hours_json special_hours business_history attributes languages; do
-  execute_sql "revoke select ($column) on public.businesses from authenticated" >/dev/null
-  if ! node "$candidate/server/test/schema-readiness-live.mjs" pending; then missing_column_failures+=("$column"); fi
-  execute_sql "grant select ($column) on public.businesses to authenticated" >/dev/null
+IFS=, read -r -a listing_columns <<< "$owner_columns"
+for role in anon authenticated; do
+  for column in "${listing_columns[@]}"; do
+    execute_sql "revoke select ($column) on public.businesses from $role" >/dev/null
+    if ! node "$candidate/server/test/schema-readiness-live.mjs" pending; then missing_column_failures+=("$role.$column"); fi
+    execute_sql "grant select ($column) on public.businesses to $role" >/dev/null
+  done
 done
-execute_sql "revoke select ($owner_columns) on public.businesses from authenticated;
-  grant select on public.businesses to authenticated" >/dev/null
-[[ $owner_columns_check == 0 ]] || fail 'The candidate did not confirm owner catalogue and editor reads with complete column grants'
-[[ ${#missing_column_failures[@]} == 0 ]] || fail "The candidate advertised readiness without required owner SELECT columns: ${missing_column_failures[*]}"
+execute_sql "revoke select ($owner_columns) on public.businesses from anon,authenticated;
+  grant select on public.businesses to anon,authenticated" >/dev/null
+[[ $owner_columns_check == 0 ]] || fail 'The candidate did not confirm listing, directory and editor reads with complete column grants'
+[[ ${#missing_column_failures[@]} == 0 ]] || fail "The candidate advertised readiness without required listing SELECT columns: ${missing_column_failures[*]}"
 node "$candidate/server/test/schema-readiness-live.mjs" ready
-printf '%s\n' 'Both health aliases require the exact owner catalogue and editor columns verified by authenticated reads.'
+printf '%s\n' 'Both health aliases require the exact listing and editor columns verified by guest and authenticated reads.'
 
 compose_manifest="$baseline/compose.qmaps.yaml"
 export QMAPS_UPGRADE_API_CONTEXT="$baseline" QMAPS_UPGRADE_API_IMAGE="$old_image"
@@ -470,5 +719,17 @@ run "Roll back only the API to its retained baseline image" compose up --no-deps
 check_database
 [[ $(ledger) == "$after" && $(schema_marker) == t ]] || fail "API rollback must not downgrade PostgreSQL"
 [[ $(rating_receipt) == "$corrected_ratings" ]] || fail "API rollback changed corrected public ratings"
+[[ $(cover_receipt) == '2:0:1' ]] || fail "Cover choices changed on replay or API rollback"
 check_api rollback "$old_image_id"
+
+# Return to the very same candidate image and recover the exact receipts.
+compose_manifest="$candidate/compose.qmaps.yaml"
+export QMAPS_UPGRADE_API_CONTEXT="$candidate" QMAPS_UPGRADE_API_IMAGE="$new_image"
+export SOURCE_COMMIT="$candidate_sha"
+run "Resume the retained candidate API" compose up --no-deps --force-recreate --no-build --pull never --wait --wait-timeout 90 qmaps-api
+check_database
+check_api resume "$new_image_id"
+[[ $(ledger) == "$after" && $(schema_marker) == t ]] || fail "API recovery changed the migration ledger"
+[[ $(rating_receipt) == "$corrected_ratings" ]] || fail "API recovery changed corrected public ratings"
+
 printf '\n%s\n' 'QMAPS API upgrade, idempotent migration and image-only rollback passed on the same disposable PostgreSQL volume.'

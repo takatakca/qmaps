@@ -316,6 +316,9 @@ export default function OwnedPlaceAddress({ place, viewer, onAddressVerified, on
           setRefusedWrite(refusal);
           void cache.cancelQueries({ queryKey, exact: true });
         }
+        if (error instanceof QmapsRequestError && error.status === 503 && error.code === "address_update_not_attempted") {
+          throw new Error("Enregistrement indisponible. Votre brouillon est conservé.");
+        }
         if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) throw error;
         return null;
       }

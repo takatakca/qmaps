@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
+import { useTransferReceipts } from "@/hooks/useTransferReceipts";
+import { focusManager, onlineManager } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { isModerationAccessRefusal } from "@/hooks/useModerationQueue";
 import { ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
 
 type DecisionStatus = "approved" | "rejected";
 type HistoryRow = { id: string; placeId: string | null; placeName: string | null; status: DecisionStatus; reviewedAt: string };
-type Outcome = { attributionConfirmed: boolean; rejectionLabel?: string };
+type Outcome = { attributionConfirmed: boolean; rejectionCode?: string; rejectionLabel?: string };
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const iso = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
 const listFailure = "Impossible de vérifier les décisions récentes.";
@@ -35,10 +37,12 @@ function verifyHistory(payload: unknown, userId: string): HistoryRow[] {
 const titles = { approved: "Demande approuvée", rejected: "Demande refusée" } as const;
 const date = new Intl.DateTimeFormat("fr-CA", { timeZone: "America/Toronto", dateStyle: "medium", timeStyle: "short" });
 
-export default function OwnedClaimDecisionHistory({ userId, disabled, onRefused, verifyReceipt }: {
+export default function OwnedClaimDecisionHistory({ userId, disabled, onRefused, verifyReceipt, onVerified, onReading }: {
   userId: string;
   disabled: boolean;
   onRefused: (failure: QmapsRequestError) => void;
+  onVerified: (id: string, status: DecisionStatus, rejectionCode?: string) => void;
+  onReading: (id: string | null) => void;
   verifyReceipt: (value: unknown, id: string, status: DecisionStatus) => Outcome | null;
 }) {
   const scope = "?" + new URLSearchParams({ account: userId });
@@ -46,13 +50,32 @@ export default function OwnedClaimDecisionHistory({ userId, disabled, onRefused,
   const [rows, setRows] = useState<HistoryRow[] | null>(null);
   const [listError, setListError] = useState("");
   const [receiptError, setReceiptError] = useState("");
-  const [receipt, setReceipt] = useState<{ row: HistoryRow; outcome: Outcome } | null>(null);
-  const [busy, setBusy] = useState<"list" | "receipt" | null>(null);
+  const [receipt, setReceipt] = useState<{ id: string; outcome: Outcome; revision: number } | null>(null);
+  const [busy, setBusy] = useState<"list" | { id: string } | null>(null);
+  // Only lock the corresponding queue action while its receipt is in flight.
+  useEffect(() => {
+    if (!busy || busy === "list") return;
+    onReading(busy.id);
+    return () => onReading(null);
+  }, [busy, onReading]);
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => {
     active.current?.abort();
     active.current = null;
   }, []);
+
+  // A transfer in another tab does not update our per-listing revisions.
+  // Both counters only increase, including while a receipt read is in flight.
+  const [resumeRevision, setResumeRevision] = useState(0);
+  useEffect(() => {
+    if (!open) return;
+    const invalidate = (resumed: boolean) => {
+      if (resumed) setResumeRevision(value => value + 1);
+    };
+    const unsubscribeFocus = focusManager.subscribe(invalidate);
+    const unsubscribeOnline = onlineManager.subscribe(invalidate);
+    return () => { unsubscribeFocus(); unsubscribeOnline(); };
+  }, [open]);
 
   function close() {
     active.current?.abort();
@@ -65,7 +88,7 @@ export default function OwnedClaimDecisionHistory({ userId, disabled, onRefused,
     setOpen(false);
   }
 
-  async function read(kind: "list" | "receipt", path: string, accept: (value: unknown) => void) {
+  async function read(kind: "list" | { id: string }, path: string, accept: (value: unknown) => void) {
     if (disabled || active.current) return;
     const controller = new AbortController();
     active.current = controller;
@@ -77,7 +100,7 @@ export default function OwnedClaimDecisionHistory({ userId, disabled, onRefused,
     } catch (error) {
       if (active.current !== controller || controller.signal.aborted) return;
       if (isModerationAccessRefusal(error)) onRefused(error);
-      else if (kind === "receipt") setReceiptError(receiptFailure);
+      else if (kind !== "list") setReceiptError(receiptFailure);
       else setListError(error instanceof QmapsRequestError && error.status === 404
         ? "L’historique des décisions n’est pas disponible sur ce serveur." : listFailure);
     } finally {
@@ -95,21 +118,36 @@ export default function OwnedClaimDecisionHistory({ userId, disabled, onRefused,
     void read("list", "console/claim-decisions", value => setRows(verifyHistory(value, userId)));
   }
 
+  const transfers = useTransferReceipts();
+  const pendingPlace = transfers?.decision[0]?.transfer.placeId.toLowerCase();
+  const pending = (row: HistoryRow) => row.status === "approved" && !!pendingPlace &&
+    (row.placeId === null || row.placeId === pendingPlace);
+  const revisionFor = (row: HistoryRow) => resumeRevision + (transfers?.revisions.get(row.placeId) ?? 0);
+
+  function attribution(row: HistoryRow, readRevision: number, confirmed: boolean) {
+    if (pending(row)) return "Vérifiez d’abord le reçu du transfert.";
+    if (readRevision !== revisionFor(row)) return "La gestion a pu changer. Relisez le reçu pour vérifier l’attribution.";
+    return confirmed ? "L’attribution actuelle est confirmée par ce reçu." : "L’attribution actuelle n’est pas confirmée par ce reçu.";
+  }
+
   function readReceipt(row: HistoryRow) {
-    if (disabled || active.current) return;
+    if (disabled || active.current || pending(row)) return;
+    // A read started before a transfer may arrive after it completes.
+    const revision = revisionFor(row);
     setReceipt(null);
     setReceiptError("");
-    void read("receipt", `console/claims/${encodeURIComponent(row.id)}`, value => {
+    void read({ id: row.id }, `console/claims/${encodeURIComponent(row.id)}`, value => {
       const outcome = verifyReceipt(value, row.id, row.status);
       if (!outcome) throw new Error(receiptFailure);
-      setReceipt({ row, outcome });
+      onVerified(row.id, row.status, outcome.rejectionCode);
+      setReceipt({ id: row.id, outcome, revision });
     });
   }
 
   if (!open) return <Button type="button" variant="outline" disabled={disabled} onClick={load}>Décisions récentes</Button>;
   return <section className="space-y-3 rounded border p-3" aria-label="Mes décisions récentes">
     <h3 className="font-semibold">Mes décisions récentes</h3>
-    <p className="text-sm">Les 25 dernières décisions de ce compte. Cette liste ne modifie pas les demandes.</p>
+    <p className="text-sm">Les 25 dernières décisions de ce compte. Les noms des fiches datent du dernier chargement de la liste.</p>
     <div className="flex flex-wrap gap-2">
       <Button type="button" variant="outline" disabled={disabled || !!busy} onClick={load}>Actualiser les décisions</Button>
       <Button type="button" variant="ghost" onClick={close}>Fermer les décisions récentes</Button>
@@ -120,15 +158,15 @@ export default function OwnedClaimDecisionHistory({ userId, disabled, onRefused,
     {!!rows?.length && <ul className="space-y-2">{rows.map(row => <li key={row.id} className="space-y-1 rounded border p-2">
       <p className="font-medium">{row.placeName ?? "Fiche non disponible"}</p>
       <p>{titles[row.status]} · <time dateTime={row.reviewedAt}>{date.format(new Date(row.reviewedAt))}</time></p>
-      <Button type="button" variant="outline" disabled={disabled || !!busy} onClick={() => readReceipt(row)}>Relire le reçu</Button>
+      <Button type="button" variant="outline" disabled={disabled || !!busy || pending(row)} onClick={() => readReceipt(row)}>Relire le reçu</Button>
+      {/* The exact receipt confirms the outcome, not the current name of the listing. */}
+      {receipt?.id === row.id && <section aria-label="Reçu de décision" className="rounded border p-2" aria-live="polite">
+        <p>{titles[row.status]}</p>
+        {row.status === "approved" && <p>{attribution(row, receipt.revision, receipt.outcome.attributionConfirmed)}</p>}
+        {receipt.outcome.rejectionLabel && <p>Motif visible par le demandeur · {receipt.outcome.rejectionLabel}</p>}
+      </section>}
     </li>)}</ul>}
-    {busy === "receipt" && <p role="status">Vérification du reçu exact…</p>}
+    {busy && busy !== "list" && <p role="status">Vérification du reçu exact…</p>}
     {receiptError && <p role="alert">{receiptError}</p>}
-    {receipt && <section aria-label="Reçu de décision" className="rounded border p-2" aria-live="polite">
-      <p>{titles[receipt.row.status]} · {receipt.row.placeName ?? "Fiche non disponible"}</p>
-      {receipt.row.status === "approved" && <p>{receipt.outcome.attributionConfirmed
-        ? "L’attribution actuelle est confirmée par ce reçu." : "L’attribution actuelle n’est pas confirmée par ce reçu."}</p>}
-      {receipt.outcome.rejectionLabel && <p>Motif visible par le demandeur · {receipt.outcome.rejectionLabel}</p>}
-    </section>}
   </section>;
 }

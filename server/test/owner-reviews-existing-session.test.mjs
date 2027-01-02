@@ -38,12 +38,12 @@ function mockRequests() {
     if (url.pathname === "/api/v1/browser/me/places") return json([{ id: env.QMAPS_QA_PLACE_ID }]);
     if (url.pathname !== `/api/v1/browser/places/${env.QMAPS_QA_PLACE_ID}/owner-reviews`) throw new Error("Unexpected path");
     return url.searchParams.get("account") === account
-      ? json({ items: [], nextAfter: null })
+      ? json({ items: JSON.parse(env.FIXTURE_REVIEWS), nextAfter: null })
       : json({ error: "Session modifiée" }, 409);
   };
 }
 
-function runChecker({ sha = expectedSha, first = sha, last = sha, requireAnonymous = false,
+function runChecker({ sha = expectedSha, first = sha, last = sha, requireAnonymous = false, items = [],
   malformed = false, origins = publicOrigins, blockAllReads = false } = {}) {
   const goodSession = "__Host-qmaps_session=" + "x".repeat(43);
   const env = {
@@ -54,6 +54,7 @@ function runChecker({ sha = expectedSha, first = sha, last = sha, requireAnonymo
       [origin, malformed && index === 0 ? malformedSession : goodSession]))),
     FIXTURE_FIRST_SHA: first,
     FIXTURE_LAST_SHA: last,
+    FIXTURE_REVIEWS: JSON.stringify(items),
     FIXTURE_BLOCK_AUTHENTICATED_READS: String(requireAnonymous),
     FIXTURE_BLOCK_ALL_READS: String(blockAllReads),
   };
@@ -66,6 +67,34 @@ test("uses the expected deployed API revision on both domains", () => {
   assert.equal(status, 0, stderr);
   assert.match(stdout, /^PASS https:\/\/qmaps\.ca:/m);
   assert.match(stdout, /^PASS https:\/\/www\.qmaps\.ca:/m);
+});
+
+const item = {
+  id: "00000000-0000-4000-8000-000000000005", rating: 4, body: "Avis de recette",
+  owner_reply: null, owner_replied_at: null, created_at: "2026-12-01T00:00:00Z", author: "Membre", mine: false,
+};
+const versioned = { ...item, reviewVersion: "a".repeat(64) };
+
+test("accepts either a legacy or a versioned owner review page", () => {
+  for (const items of [[item], [versioned]]) {
+    const { status, stdout, stderr } = runChecker({ items });
+    assert.equal(status, 0, stderr);
+    assert.match(stdout, /completed with GET only/);
+    assert.ok(!stdout.includes(versioned.reviewVersion));
+  }
+});
+
+test("rejects malformed or inconsistent owner review versions and extra fields", () => {
+  const malformed = [null, 42, ["a".repeat(64)], "a".repeat(63), "G".repeat(64), "a".repeat(65)];
+  for (const items of [
+    ...malformed.map(reviewVersion => [{ ...item, reviewVersion }]),
+    [versioned, item], [item, versioned], [{ ...versioned, unexpected: true }],
+  ]) {
+    const { status, stdout, stderr } = runChecker({ items });
+    assert.equal(status, 1);
+    assert.doesNotMatch(stdout, /^PASS/m);
+    assert.ok(!stderr.includes(versioned.reviewVersion));
+  }
 });
 
 test("allows a mirror session alongside sessions for both public domains", () => {

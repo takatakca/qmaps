@@ -57,11 +57,18 @@ export async function decideWaitlist(db, place, viewer, request, { from, to }) {
   const params = [place, viewer, request];
   const current = await ownerWaitlistStatus(db, place, viewer, request);
   if (current.status !== from) throw new ApiError(409, "La demande a déjà changé");
+  const { rows: [access] } = await db.query(
+    "SELECT has_column_privilege('public.guest_requests','status','UPDATE') AS writable",
+  );
+  if (!access.writable) return null;
   const updated = await db.query(
     `UPDATE public.guest_requests r SET status=$5 FROM public.businesses b
-     WHERE ${requestScope} AND r.status=$4 RETURNING r.id,r.status`,
+     WHERE ${requestScope} AND r.status=$4`,
     [...params, from, to],
   );
   if (!updated.rowCount) throw new ApiError(409, "La demande a déjà changé");
-  return updated.rows[0];
+  // UPDATE may have waited on the request while a transfer committed.
+  // Read the receipt in a fresh statement before committing. A missing
+  // owner rolls back the decision, even when the old snapshot allowed it.
+  return ownerWaitlistStatus(db, place, viewer, request);
 }

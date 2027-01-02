@@ -38,7 +38,8 @@ export function canonicalSpecialHours(raw) {
         Object.keys(day).some(k => !["closed", "blocks", "note"].includes(k)) ||
         typeof day.closed !== "boolean" || !Array.isArray(day.blocks) || day.blocks.length > 2) return undefined;
     if (day.note !== undefined && day.note !== null &&
-        (typeof day.note !== "string" || day.note.length > MAX_NOTE_LENGTH || /\p{Cc}/u.test(day.note))) return undefined;
+        (typeof day.note !== "string" || !day.note.isWellFormed() ||
+          day.note.length > MAX_NOTE_LENGTH || /\p{Cc}/u.test(day.note))) return undefined;
     if (day.closed && day.blocks.length !== 0) return undefined;
     if (!day.closed && day.blocks.length === 0) return undefined;
     if (!day.blocks.every(validBlock)) return undefined;

@@ -4,7 +4,7 @@ import { handleProjectRequestsRoute, projectRequestsReady } from "./project-requ
 import { creationRequestId, createPlaceWithReceipt, readPlaceCreation } from "./place-creation.mjs";
 import {
   directoryCategories, directoryCategoryProjection, directoryDetail, directoryListedStatus, directoryNearby, directoryPreferences,
-  directoryResults, directorySearch, saveDirectoryPreference,
+  directoryPreferenceKeyReady, directoryResults, directorySearch, requireDirectoryDetail, saveDirectoryPreference,
 } from "./directory.mjs";
 import {
   blockPublisher,
@@ -19,10 +19,10 @@ import pg from "pg";
 import { listPhotos, changePhoto } from "./gallery.mjs";
 import { readReleaseSha } from "./release.mjs";
 import { publicDirectoryImport } from "./directory-credit.mjs";
-import { claimContact, claimQueue, claimReceiptRequestId, claimRequestId, claimWithdrawal, decideClaim, readClaim, readClaimDecision, readClaimSubmission, recentClaimDecisions, submitClaim } from "./claims.mjs";
+import { ClaimConflict, claimContact, claimQueue, claimReceiptRequestId, claimRequestId, claimWithdrawal, decideClaim, readClaim, readClaimDecision, readClaimSubmission, recentClaimDecisions, ownedClaimVisible, submitClaim } from "./claims.mjs";
 import { ownClaimHistory, ownClaimHistoryCursor } from "./own-claim-history.mjs";
 import { encodeTimestampCursor, timestampCursor } from "./timestamp-cursor.mjs";
-import { ownerReviewsReady, ownerReviewSelection, readOwnerReviews } from "./owner-reviews.mjs";
+import { ownerReviewsReady, ownerReviewSelection, publishOwnerReply, readOwnerReviews } from "./owner-reviews.mjs";
 import { allowedBrowserOrigin } from "./browser-origin.mjs";
 import { normalizeBusinessWebsite } from "./contact.mjs";
 import { canonicalWeeklyHours, summarizeWeeklyHours, weeklyHoursBodyLimit } from "./hours.mjs";
@@ -67,6 +67,53 @@ const placeRoute = new RegExp(
 const ownerReplyRoute = new RegExp("^/v1/places/(" + uuid + ")/reviews/(" + uuid + ")/reply$", "i");
 const ownerReviewsRoute = new RegExp("^/v1/places/(" + uuid + ")/owner-reviews$", "i");
 const ownReviewRoute = new RegExp("^/v1/places/(" + uuid + ")/reviews/mine$", "i");
+// Definer routines may be restored before the fields they use. Check only
+// the columns needed for this operation, without reading private rows.
+// All identifiers and types below come from fixed application projections.
+// The scoped role has no USAGE on qmaps_private, so look up the schema by OID.
+function fieldsReady(schema, table, fields) {
+  const pairs = Object.entries(fields).map(([name, type]) => `('${name}','${type}'::regtype)`);
+  return `(SELECT count(*)=${pairs.length}
+    FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid=a.attrelid
+    WHERE c.relnamespace=to_regnamespace('${schema}') AND c.relname='${table}' AND c.relkind='r'
+      AND a.attnum>0 AND NOT a.attisdropped AND (a.attname,a.atttypid) IN (${pairs.join(",")}))`;
+}
+// Both request tables depend on an unconditional BEFORE ROW trigger to
+// validate the status and maintain updated_at on INSERT and UPDATE.
+function validationTriggerReady(table, routine) {
+  return `EXISTS (
+    SELECT 1 FROM pg_catalog.pg_trigger
+    WHERE tgrelid=to_regclass('public.${table}')
+      AND tgfoid=to_regprocedure('public.${routine}()')
+      AND tgenabled IN ('O','A') AND (tgtype & 23)=23 -- ROW (1), BEFORE (2), INSERT (4), UPDATE (16)
+      AND tgqual IS NULL AND tgattr=''::int2vector)`;
+}
+const claimTypes = {
+  id: "uuid", business_id: "uuid", user_id: "uuid", status: "text", created_at: "timestamptz",
+  contact_name: "text", business_email: "text", message: "text", updated_at: "timestamptz",
+  reviewed_by: "uuid", reviewed_at: "timestamptz", admin_note: "text", resolution_reason: "text",
+  submission_id: "uuid", applicant_rejection_code: "text",
+};
+function claimFieldsReady(...names) {
+  return fieldsReady("public", "business_claim_requests", Object.fromEntries(names.map(name => [name, claimTypes[name]])));
+}
+// The queue has no terminal outcome. The applicant's exact receipt needs
+// neither the contact fields nor the ordering columns used by the history.
+const claimSubject = ["business_id", "user_id", "status"];
+const claimOutcome = [...claimSubject, "resolution_reason"];
+const claimTimeline = [...claimOutcome, "id", "created_at"];
+const claimQueueFields = [...claimSubject, "id", "created_at", "contact_name", "business_email", "message"];
+const claimReview = ["reviewed_by", "reviewed_at"];
+const claimIntake = [...claimQueueFields, "resolution_reason"];
+const claimDecision = [...claimIntake, ...claimReview];
+const claimWriteReady = `${claimFieldsReady("updated_at")} AND
+  ${validationTriggerReady("business_claim_requests", "validate_business_claim_request")}`;
+const claimHistoryStore = claimFieldsReady(...claimTimeline);
+const claimReviewHistoryStore = claimFieldsReady("id", "business_id", "status", "resolution_reason", ...claimReview);
+const withdrawalReceiptStore = claimFieldsReady(...claimOutcome, "id");
+const linkedWithdrawalReceiptStore = claimFieldsReady(...claimOutcome, "id", "submission_id");
+const ownClaimHistoryReady = `${claimHistoryStore} AND
+  has_function_privilege('authenticated',to_regprocedure('public.qmaps_own_place_claim_history(uuid)'),'EXECUTE') IS TRUE`;
 const ownReviewHistoryReady = `
   has_function_privilege('authenticated',to_regprocedure('public.qmaps_own_review_history()'),'EXECUTE') IS TRUE`;
 const ownConversationThreadRoute = new RegExp('^/v1/me/conversations/(' + uuid + ')$', 'i');
@@ -76,59 +123,45 @@ const ownConversationReadRoute = new RegExp('^/v1/me/conversations/(' + uuid + '
 const ownNotificationReadRoute = new RegExp('^/v1/me/notifications/(' + uuid + ')/read$', 'i');
 const ownerPostRoute = new RegExp("^/v1/places/(" + uuid + ")/posts/(" + uuid + ")$", "i");
 const ownerPostContentRoute = /^\/v1\/places\/([^/]+)\/posts\/([^/]+)\/content$/i;
+const postStatusReader = "public.qmaps_read_owned_post(uuid,uuid)";
+const postWithdrawalWriter = "public.qmaps_withdraw_owned_post(uuid,uuid)";
+const postContentReader = "public.qmaps_read_owned_post_content(uuid,uuid)";
+const postEditWriter = "public.qmaps_edit_owned_post_content_guarded(uuid,uuid,text,text,text,text)";
 const ownerPostWithdrawalReady = `
-  has_function_privilege('authenticated',to_regprocedure('public.qmaps_read_owned_post(uuid,uuid)'),'EXECUTE') IS TRUE
-  AND has_function_privilege('authenticated',to_regprocedure('public.qmaps_withdraw_owned_post(uuid,uuid)'),'EXECUTE') IS TRUE`;
+  has_function_privilege('authenticated',to_regprocedure('${postStatusReader}'),'EXECUTE') IS TRUE
+  AND has_function_privilege('authenticated',to_regprocedure('${postWithdrawalWriter}'),'EXECUTE') IS TRUE`;
 const ownerPostEditReady = `
-  has_function_privilege('authenticated',to_regprocedure('public.qmaps_read_owned_post_content(uuid,uuid)'),'EXECUTE') IS TRUE
-  AND has_function_privilege('authenticated',
-    to_regprocedure('public.qmaps_edit_owned_post_content_guarded(uuid,uuid,text,text,text,text)'),'EXECUTE') IS TRUE`;
+  has_function_privilege('authenticated',to_regprocedure('${postContentReader}'),'EXECUTE') IS TRUE
+  AND has_function_privilege('authenticated',to_regprocedure('${postEditWriter}'),'EXECUTE') IS TRUE`;
 const ownerMenuRoute = /^\/v1\/places\/([^/]+)\/owner-menu(?:\/([^/]+))?$/i;
-const ownerMenuReady = `
-  NOT EXISTS (
-    SELECT 1 FROM (VALUES
-      ('public.qmaps_list_owned_menu(uuid,integer,uuid)'),
-      ('public.qmaps_read_owned_menu_availability(uuid,uuid)'),
-      ('public.qmaps_set_owned_menu_availability(uuid,uuid,boolean,text,boolean,boolean,text)')
-    ) AS required(signature)
-    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
-  )`;
+// Keep NULL (migration absent) distinct from false (temporarily unavailable).
+const menuGrant = signature => `has_function_privilege('authenticated',to_regprocedure('${signature}'),'EXECUTE')`;
+const menuListGrant = menuGrant("public.qmaps_list_owned_menu(uuid,integer,uuid)");
+const menuReadGrant = menuGrant("public.qmaps_read_owned_menu_availability(uuid,uuid)");
+const menuWriteGrant = menuGrant("public.qmaps_set_owned_menu_availability(uuid,uuid,boolean,text,boolean,boolean,text)");
+const ownerMenuReady = `${menuListGrant} IS TRUE AND ${menuReadGrant} IS TRUE AND ${menuWriteGrant} IS TRUE`;
 const ownerOperatingStatusRoute = /^\/v1\/places\/([^/]+)\/operating-status$/i;
+const operatingStatusReader = "public.qmaps_read_owned_operating_status(uuid)";
+const operatingStatusWriter = "public.qmaps_set_owned_operating_status(uuid,text,boolean,text,boolean)";
 const ownerOperatingStatusReady = `
-  NOT EXISTS (
-    SELECT 1 FROM (VALUES
-      ('public.qmaps_read_owned_operating_status(uuid)'),
-      ('public.qmaps_set_owned_operating_status(uuid,text,boolean,text,boolean)')
-    ) AS required(signature)
-    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
-  )`;
+  has_function_privilege('authenticated',to_regprocedure('${operatingStatusReader}'),'EXECUTE') IS TRUE
+  AND has_function_privilege('authenticated',to_regprocedure('${operatingStatusWriter}'),'EXECUTE') IS TRUE`;
 const ownerStorefrontActionRoute = /^\/v1\/places\/([^/]+)\/storefront-action$/i;
 const ownerMenuDraftRoute = /^\/v1\/places\/([^/]+)\/owner-menu\/drafts(?:\/([^/]+))?$/i;
 const ownerMenuDraftEditRoute = /^\/v1\/places\/([^/]+)\/owner-menu\/([^/]+)\/draft-content$/i;
-const ownerMenuDraftEditReady = `
-  NOT EXISTS (
-    SELECT 1 FROM (VALUES
-      ('public.qmaps_read_owned_menu_draft_content(uuid,uuid)'),
-      ('public.qmaps_set_owned_menu_draft_content(uuid,uuid,text,text,text,text,integer,boolean)')
-    ) AS required(signature)
-    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
-  )`;
+const draftReadGrant = menuGrant("public.qmaps_read_owned_menu_draft_content(uuid,uuid)");
+const draftWriteGrant = menuGrant("public.qmaps_set_owned_menu_draft_content(uuid,uuid,text,text,text,text,integer,boolean)");
+const ownerMenuDraftEditReady = `${draftReadGrant} IS TRUE AND ${draftWriteGrant} IS TRUE`;
+const menuDraftReader = "public.qmaps_read_owned_menu_draft(uuid,uuid)";
+const menuDraftWriter = "public.qmaps_create_owned_menu_draft(uuid,uuid,text,text,text,integer)";
 const ownerMenuDraftReady = `
-  NOT EXISTS (
-    SELECT 1 FROM (VALUES
-      ('public.qmaps_read_owned_menu_draft(uuid,uuid)'),
-      ('public.qmaps_create_owned_menu_draft(uuid,uuid,text,text,text,integer)')
-    ) AS required(signature)
-    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
-  )`;
+  has_function_privilege('authenticated',to_regprocedure('${menuDraftReader}'),'EXECUTE') IS TRUE
+  AND has_function_privilege('authenticated',to_regprocedure('${menuDraftWriter}'),'EXECUTE') IS TRUE`;
+const storefrontActionReader = "public.qmaps_read_owned_storefront_action(uuid)";
+const storefrontActionWriter = "public.qmaps_set_owned_storefront_action(uuid,jsonb,text,text,text,boolean)";
 const ownerStorefrontActionReady = `
-  NOT EXISTS (
-    SELECT 1 FROM (VALUES
-      ('public.qmaps_read_owned_storefront_action(uuid)'),
-      ('public.qmaps_set_owned_storefront_action(uuid,jsonb,text,text,text,boolean)')
-    ) AS required(signature)
-    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
-  )`;
+  has_function_privilege('authenticated',to_regprocedure('${storefrontActionReader}'),'EXECUTE') IS TRUE
+  AND has_function_privilege('authenticated',to_regprocedure('${storefrontActionWriter}'),'EXECUTE') IS TRUE`;
 const placeClaimRoute = new RegExp("^/v1/places/(" + uuid + ")/claim$", "i");
 const placeClaimSubmissionRoute = new RegExp("^/v1/places/(" + uuid + ")/claim/receipt$", "i");
 const placeClaimWithdrawalRoute = new RegExp("^/v1/places/(" + uuid + ")/claim/withdrawals/(" + uuid + ")$", "i");
@@ -140,20 +173,47 @@ const consoleClaimRoute = new RegExp(
   "^/v1/console/claims(?:/(" + uuid + ")(?:/(approve|reject|reject-with-reason))?)?$",
   "i",
 );
-const applicantClaimRejectionCodeReady = `has_function_privilege('authenticated',
+const claimStateReady = `${claimHistoryStore} AND has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_place_claim_state(uuid)'),'EXECUTE') IS TRUE`;
+const claimSubmissionReceiptReady = `${claimFieldsReady(...claimOutcome, "submission_id")} AND has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_read_place_claim_submission(uuid,uuid)'),'EXECUTE') IS TRUE`;
+const claimSubmissionReady = `${claimFieldsReady(...claimIntake, "submission_id")} AND has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_submit_place_claim_with_receipt(uuid,text,text,text,uuid)'),'EXECUTE') IS TRUE`;
+const legacyClaimSubmissionReady = `${claimFieldsReady(...claimIntake)} AND has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_submit_place_claim(uuid,text,text,text)'),'EXECUTE') IS TRUE`;
+// Even with a NULL request ID, both optional applicant readers resolve
+// submission_id. The admin reason reader only needs the reason column.
+const claimReasonStore = claimFieldsReady(...claimTimeline, "submission_id", "applicant_rejection_code");
+// Approval also closes competing requests with no internal note (066).
+const claimDecisionStores = {
+  approve: claimFieldsReady(...claimDecision, "admin_note"),
+  reject: claimFieldsReady(...claimDecision),
+  "reject-with-reason": claimFieldsReady(...claimDecision, "submission_id", "applicant_rejection_code"),
+};
+const applicantClaimRejectionCodeReady = `${claimReasonStore} AND has_function_privilege('authenticated',
   to_regprocedure('public.qmaps_applicant_claim_rejection_code(uuid,uuid)'),'EXECUTE') IS TRUE`;
-const adminClaimRejectionCodeReady = `has_function_privilege('authenticated',
+const adminClaimRejectionCodeReady = `${claimFieldsReady("applicant_rejection_code")} AND has_function_privilege('authenticated',
   to_regprocedure('public.qmaps_admin_claim_rejection_code(uuid)'),'EXECUTE') IS TRUE`;
 const claimRejectionReady = `(${applicantClaimRejectionCodeReady}) AND (${adminClaimRejectionCodeReady})
   AND has_function_privilege('authenticated',
     to_regprocedure('public.qmaps_reject_place_claim_with_code(uuid,text)'),'EXECUTE') IS TRUE`;
+// The pending queue does not read terminal outcomes.
+const claimQueueReady = `${claimFieldsReady(...claimQueueFields)} AND
+  has_function_privilege('authenticated',to_regprocedure('public.qmaps_reviewable_place_claims(uuid)'),'EXECUTE') IS TRUE`;
+const claimDecisionReady = `has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_decide_reviewed_place_claim(uuid,text,text,text)'),'EXECUTE') IS TRUE`;
+const claimDecisionReceiptReady = `${claimFieldsReady(...claimOutcome, "id", ...claimReview)} AND
+  has_function_privilege('authenticated',to_regprocedure('public.qmaps_read_place_claim_decision(uuid)'),'EXECUTE') IS TRUE`;
 const claimDecisionHistoryReady = `
   has_function_privilege('authenticated',to_regprocedure('public.qmaps_recent_place_claim_decisions()'),'EXECUTE') IS TRUE`;
-const claimWithdrawalContextReady = `has_function_privilege('authenticated',
+const claimWithdrawalContextReady = `${claimFieldsReady(...claimTimeline, "submission_id", ...claimReview, "admin_note")}
+  AND has_function_privilege('authenticated',
   to_regprocedure('public.qmaps_applicant_claim_withdrawal_context(uuid,uuid)'),'EXECUTE') IS TRUE`;
 const claimWithdrawalReceiptReady = `has_function_privilege('authenticated',
   to_regprocedure('public.qmaps_read_place_claim_withdrawal(uuid,uuid)'),'EXECUTE') IS TRUE`;
-const claimWithdrawalReady = `(${claimWithdrawalContextReady}) AND (${claimWithdrawalReceiptReady})
+const linkedClaimWithdrawalReady = `(${claimWithdrawalReceiptReady}) AND has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_read_place_claim_withdrawal_by_submission(uuid,uuid,uuid)'),'EXECUTE') IS TRUE`;
+const claimWithdrawalReady = `${claimWriteReady} AND (${claimWithdrawalContextReady}) AND (${claimWithdrawalReceiptReady})
   AND has_function_privilege('authenticated',
     to_regprocedure('public.qmaps_withdraw_place_claim(uuid,uuid,boolean)'),'EXECUTE') IS TRUE`;
 const listingReportReceiptRoute = new RegExp("^/v1/console/listing-reports/(" + uuid + ")/receipt$", "i");
@@ -167,27 +227,59 @@ const listingReportModerationReady = `(${listingReportReceiptReady})
   AND has_function_privilege('authenticated',to_regprocedure('public.qmaps_moderate_listing(uuid,text)'),'EXECUTE') IS TRUE`;
 const ownerTransferRoute = /^\/v1\/console\/owner-transfers(?:\/([^/]+)(?:\/([^/]+))?)?$/i;
 const ownerTransferPageSize = 100;
+const transferProjection = `
+  q.*, public.qmaps_owner_transfer_review_version(q.id, q."placeId", q."currentOwnerId", q."requestedOwnerId",
+    q."placeName", q.reason, q."createdAt", q."approvalAvailable") AS "reviewVersion"`;
+const transferVersion = "public.qmaps_owner_transfer_review_version(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean)";
+const transferLegacyDecision = "public.qmaps_decide_standalone_owner_transfer(uuid,uuid,uuid,uuid,text,text)";
+const transferPage = "public.qmaps_pending_owner_transfers_page(timestamptz,uuid)";
+const transferDetails = {
+  business_id: "uuid", current_owner_user_id: "uuid", requested_owner_user_id: "uuid",
+  created_at: "timestamptz", reason: "text",
+};
+const transferIntakeStore = fieldsReady("qmaps_private", "owner_transfer_initiations", {
+  ...transferDetails, request_id: "uuid", transfer_id: "uuid", actor_user_id: "uuid",
+});
+const transferReceiptStore = fieldsReady("qmaps_private", "owner_transfer_decisions", {
+  transfer_id: "uuid", business_id: "uuid", previous_owner_user_id: "uuid", requested_owner_user_id: "uuid",
+  actor_user_id: "uuid", status: "text", decided_at: "timestamptz", note: "text",
+});
+// Listing and intake only use the decision key to exclude resolved requests.
+const transferRequests = fields => fieldsReady("public", "business_owner_transfer_requests", fields);
+const transferQueueFields = { ...transferDetails, id: "uuid", status: "text" };
+const transferQueueStore = `${transferRequests(transferQueueFields)} AND
+  ${fieldsReady("qmaps_private", "owner_transfer_decisions", { transfer_id: "uuid" })}`;
+const transferWriteReady = `${transferRequests({ updated_at: "timestamptz" })} AND
+  ${validationTriggerReady("business_owner_transfer_requests", "validate_transfer_request_status")}`;
+const transferDecisionStore = `${transferWriteReady} AND ${transferReceiptStore} AND
+  ${transferRequests({ ...transferQueueFields, reviewed_by: "uuid", reviewed_at: "timestamptz", admin_note: "text" })}`;
+const transferVersionReady = `has_function_privilege('authenticated',to_regprocedure('${transferVersion}'),'EXECUTE') IS TRUE`;
+// Since 063 the legacy list calls the page function as its definer. Only
+// a direct page request requires the caller's EXECUTE grant on that function.
+const transferListReady = `has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_pending_owner_transfers()'), 'EXECUTE') IS TRUE
+  AND to_regprocedure('${transferPage}') IS NOT NULL`;
+const transferReceiptReady = `has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_read_owner_transfer_decision(uuid)'), 'EXECUTE') IS TRUE`;
+// Only the versioned entry point runs as the caller. The two routines it
+// invokes as its definer must exist, even when the queue was loaded earlier.
+const transferDecisionReady = `has_function_privilege('authenticated',
+    to_regprocedure('public.qmaps_decide_reviewed_owner_transfer(uuid,uuid,uuid,uuid,text,text,text)'), 'EXECUTE') IS TRUE
+  AND to_regprocedure('${transferVersion}') IS NOT NULL
+  AND to_regprocedure('${transferLegacyDecision}') IS NOT NULL`;
 const ownerTransferReady = `
-  to_regclass('qmaps_private.owner_transfer_decisions') IS NOT NULL
-  AND NOT EXISTS (
-    SELECT 1 FROM (VALUES
-      ('public.qmaps_pending_owner_transfers()'),
-      ('public.qmaps_read_owner_transfer_decision(uuid)'),
-      ('public.qmaps_decide_standalone_owner_transfer(uuid,uuid,uuid,uuid,text,text)')
-    ) AS required(signature)
-    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
-  )`;
+  (${transferVersionReady}) AND (${transferListReady}) AND (${transferReceiptReady}) AND (${transferDecisionReady})
+  AND (${transferDecisionStore})
+  AND has_function_privilege('authenticated',to_regprocedure('${transferLegacyDecision}'),'EXECUTE') IS TRUE`;
 const ownerTransferPagingReady = `has_function_privilege('authenticated',
-  to_regprocedure('public.qmaps_pending_owner_transfers_page(timestamptz,uuid)'), 'EXECUTE') IS TRUE`;
+  to_regprocedure('${transferPage}'), 'EXECUTE') IS TRUE`;
+const transferCreationReady = `has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_create_owner_transfer_initiation(uuid,uuid,uuid,uuid,text)'), 'EXECUTE') IS TRUE`;
+const transferCreationReceiptReady = `has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_read_owner_transfer_initiation(uuid)'), 'EXECUTE') IS TRUE`;
 const ownerTransferInitiationReady = `
-  to_regclass('qmaps_private.owner_transfer_initiations') IS NOT NULL
-  AND NOT EXISTS (
-    SELECT 1 FROM (VALUES
-      ('public.qmaps_read_owner_transfer_initiation(uuid)'),
-      ('public.qmaps_create_owner_transfer_initiation(uuid,uuid,uuid,uuid,text)')
-    ) AS required(signature)
-    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
-  )`;
+  (${transferIntakeStore})
+  AND (${transferCreationReady}) AND (${transferCreationReceiptReady})`;
 const moderationRoute = new RegExp(
   "^/v1/console/photo-reports(?:/(" + uuid + ")/(dismiss|remove|preview))?$",
   "i",
@@ -230,13 +322,14 @@ async function read(req, limit) {
   }
   return Buffer.concat(chunks);
 }
-async function body(req, limit = 16384, { strictUtf8 = false } = {}) {
+async function body(req, limit = 16384) {
   if (req.headers["content-type"]?.split(";")[0] !== "application/json")
     throw new ApiError(415, "JSON requis");
   let obj;
   try {
     const payload = await read(req, limit);
-    if (strictUtf8 && !isUtf8(payload)) throw new ApiError(400, "JSON invalide");
+    // Reject invalid bytes before decoding can silently change a value or its expected revision.
+    if (!isUtf8(payload)) throw new ApiError(400, "JSON invalide");
     obj = JSON.parse(payload.toString("utf8"));
   } catch (e) {
     if (e instanceof ApiError) throw e;
@@ -258,8 +351,11 @@ function requireUser(id) {
   if (!id) throw new ApiError(401, "Connexion requise");
   return id;
 }
-function checkExpectedAccount(params, id) {
-  if (params.has("account") && params.get("account") !== (id ?? ""))
+// Older clients may omit the account. Never pick one of several bindings.
+function checkExpectedAccount(params, id, duplicateError = "Compte de la session invalide") {
+  const accounts = params.getAll("account");
+  if (accounts.length > 1) throw new ApiError(400, duplicateError);
+  if (accounts.length && accounts[0] !== (id ?? ""))
     throw new ApiError(409, "Session modifiée");
 }
 function hasExactAccount(params, id) {
@@ -278,10 +374,30 @@ async function requirePublishingTerms(id) {
       "Acceptez les conditions de publication dans votre compte QMAPS.",
     );
 }
+// Keep the values compared by PostgreSQL identical to the decoded text.
+// JSON escapes can still encode an unpaired surrogate or a NUL in valid UTF-8.
+const storableText = (value) => typeof value === "string" && value.isWellFormed() && !value.includes("\0");
+const nullablePlaceText = (value) => value === null || storableText(value);
+
+// Compare the original snapshot, including legacy fields and longer notes.
+// Reject only text that PostgreSQL cannot represent in jsonb.
+function jsonbRevision(expected, invalid) {
+  if (expected === null) return null;
+  return JSON.stringify(expected, (key, value) => {
+    if (!storableText(key) || (typeof value === "string" && !storableText(value))) invalid();
+    return value;
+  });
+}
+
+function placeCreationFields(data) {
+  const fields = [field(data, "name", 100), field(data, "city", 100), field(data, "address", 250)];
+  if (!fields.every(storableText)) throw new ApiError(400, "Texte de la fiche invalide");
+  return fields;
+}
+
 const postContentBodyLimit = 32_768;
 // An edit carries both the proposed and previously read content, which may use JSON escapes.
 const postEditBodyLimit = 65_536;
-const storablePostText = (value) => typeof value === "string" && value.isWellFormed() && !value.includes("\u0000");
 const postField = (data, name) => field(data, name, name === "title" ? 100 : 2000, codePointLength);
 
 function ownedPostContentFields(data) {
@@ -289,7 +405,7 @@ function ownedPostContentFields(data) {
   if (Object.keys(data).length !== 3 || !Object.hasOwn(data, "title") || !Object.hasOwn(data, "body") ||
       !Object.hasOwn(data, "expected") || !expected || typeof expected !== "object" || Array.isArray(expected) ||
       Object.keys(expected).length !== 2 || !Object.hasOwn(expected, "title") || !Object.hasOwn(expected, "body") ||
-      ![data.title, data.body, expected.title, expected.body].every(storablePostText))
+      ![data.title, data.body, expected.title, expected.body].every(storableText))
     throw new ApiError(400, "Contenu de publication invalide");
   // Preserve unchanged historical content while validating each new value.
   const title = data.title === expected.title ? expected.title : postField(data, "title");
@@ -305,17 +421,29 @@ function ownedOperatingStatusFields(data) {
     throw new ApiError(400, "Statut d’activité invalide");
   return [expected.status, expected.isOpen, status];
 }
+async function transferAvailable(db, required) {
+  const { rows: [access] } = await db.query(
+    `SELECT public.has_role(auth.uid(),'admin') AS allowed, (${required}) AS available`,
+  );
+  if (!access.allowed) throw new ApiError(403, "Accès administrateur requis");
+  return access.available;
+}
+
 function ownerTransferDecision(data) {
   const { confirmed, note, expected } = data;
+  if (expected && !Object.hasOwn(expected, "reviewVersion"))
+    throw new ApiError(400, "Actualisez la console pour vérifier la version de cette demande.");
   if (Object.keys(data).length !== 3 || confirmed !== true ||
-    !expected || typeof expected !== "object" || Array.isArray(expected) || Object.keys(expected).length !== 3 ||
+    !expected || typeof expected !== "object" || Array.isArray(expected) || Object.keys(expected).length !== 4 ||
+    typeof expected.reviewVersion !== "string" || expected.reviewVersion.length !== 64 ||
+    !/^[0-9a-f]{64}$/.test(expected.reviewVersion) ||
     ![expected.placeId, expected.currentOwnerId, expected.requestedOwnerId]
       .every(value => typeof value === "string" && value.length === 36 && uuidValue.test(value)) ||
     (note !== null && (typeof note !== "string" || !note.isWellFormed() || note.includes("\u0000") ||
       codePointLength(note.trim()) > 500))) {
     throw new ApiError(400, "Confirmez cette demande et les parties au transfert.");
   }
-  return [expected.placeId, expected.currentOwnerId, expected.requestedOwnerId, note?.trim() || null];
+  return [expected.placeId, expected.currentOwnerId, expected.requestedOwnerId, note?.trim() || null, expected.reviewVersion];
 }
 function ownerTransferInitiation(data) {
   const { placeId, currentOwnerId, requestedOwnerId, reason, confirmed } = data;
@@ -348,19 +476,184 @@ function scoped(id, fn, options) {
   }, options);
 }
 
-async function applicantClaimCapabilities(db) {
-  const { rows: [capabilities] } = await db.query(
-    `SELECT (${applicantClaimRejectionCodeReady}) AS "includeRejectionCode",
+// scoped() propagates the database error only after ROLLBACK completes.
+// Bare check_violation exceptions used for input validation have no constraint.
+const constraintRolledBack = Symbol("constraintRolledBack");
+function onConstraintRollback(...tables) {
+  return error => {
+    const table = `${error?.schema}.${error?.table}`;
+    // Only approvals include the listing. One merchant can own several
+    // listings, so a unique index blocking assignment is a storage failure.
+    // Leave duplicate requests, receipts and stale reviews on their 409 path.
+    const assignmentBlocked = error?.code === "23505" && table === "public.businesses";
+    if ((error?.code === "23514" || assignmentBlocked) && error.constraint && tables.includes(table))
+      return constraintRolledBack;
+    throw error;
+  };
+}
+
+// Each pair was installed in a single migration. Keep the old 404 on
+// earlier schemas and distinguish unavailable routines from missing receipts.
+async function editorRoutines(db, reader, writer) {
+  const { rows: [access] } = await db.query(`
+    SELECT has_function_privilege(to_regprocedure($1),'EXECUTE') AS readable,
+           has_function_privilege(to_regprocedure($2),'EXECUTE') AS writable`,
+  [reader, writer]);
+  if (access.readable === null && access.writable === null) throw new ApiError(404, "Introuvable");
+  return access;
+}
+
+// Only a missing dependency for this specific editor is temporary. Keep
+// ownership checks in the original queries and never reinterpret a real 403.
+async function canReadOwnedFields(db, columns, related = {}, routine = null) {
+  const fields = { businesses: ["id", "owner_user_id", ...columns], ...related };
+  const names = Object.entries(fields).flatMap(([table, keys]) => keys.map(() => "public." + table));
+  const { rows: [reader] } = await db.query(`
+    SELECT count(*) = cardinality($1::text[])
+      AND bool_and(has_column_privilege(a.attrelid,a.attnum,'SELECT'))
+      AND ($3::text IS NULL OR has_function_privilege(to_regprocedure($3),'EXECUTE') IS TRUE) AS available
+    FROM unnest($1::text[],$2::text[]) AS required(relation,field)
+    JOIN pg_catalog.pg_attribute a ON a.attrelid = to_regclass(required.relation)
+      AND a.attname = required.field AND a.attnum > 0 AND NOT a.attisdropped`,
+  [names, Object.values(fields).flat(), routine]);
+  return reader.available;
+}
+
+function settingsNotAttempted(res) {
+  return reply(res, 503, {
+    code: "guest_settings_update_not_attempted", error: "Modification des réglages temporairement indisponible.",
+  });
+}
+
+// Both the public listing and the merchant confirm settings as anon.
+// A waitlist-only change never writes the independent reservation flag.
+async function guestSettingsAvailable(db, changed = []) {
+  const { rows: [access] } = await db.query(`
+    SELECT NOT EXISTS (
+      SELECT 1 FROM (VALUES
+        ('anon','businesses','SELECT',ARRAY['id','is_active']),
+        ('anon','guest_services','SELECT',ARRAY['business_id','reservations','waitlist']),
+        ('authenticated','guest_services','SELECT',array_prepend('business_id',$1::text[])),
+        ('authenticated','guest_services','INSERT',array_prepend('business_id',$1::text[])),
+        ('authenticated','guest_services','UPDATE',$1::text[])
+      ) AS required(role_name,relation_name,privilege_name,fields)
+      CROSS JOIN LATERAL unnest(required.fields) AS needed(field)
+      LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid=to_regclass('public.' || required.relation_name)
+        AND a.attname=needed.field AND a.attnum>0 AND NOT a.attisdropped
+      WHERE (required.role_name='anon' OR cardinality($1::text[])>0)
+        AND has_column_privilege(required.role_name,a.attrelid,a.attnum,required.privilege_name) IS DISTINCT FROM true
+    ) AS available`, [changed]);
+  return access.available;
+}
+
+function postNotAttempted(res) {
+  return reply(res, 503, {
+    code: "post_publication_not_attempted", error: "Publication temporairement indisponible.",
+  });
+}
+
+// The Web client confirms an interrupted publication through the public feed.
+// A keyed retry also reads the original row as the owner. RETURNING alone
+// needs only id and title for legacy clients without a request identifier.
+async function postAvailable(db, operation) {
+  const { rows: [access] } = await db.query(`
+    SELECT NOT EXISTS (
+      SELECT 1 FROM (VALUES
+        ('anon', 'business_content', 'SELECT', ARRAY['id','business_id','kind','title','body','link_url','is_published','created_at']),
+        ('anon', 'businesses', 'SELECT', ARRAY['id','is_active']),
+        ('authenticated', 'business_content', 'SELECT', CASE WHEN $1 = 'keyed'
+          THEN ARRAY['id','business_id','kind','title','body','is_published'] ELSE ARRAY['id','title'] END),
+        ('authenticated', 'business_content', 'INSERT', CASE WHEN $1 = 'keyed'
+          THEN ARRAY['id','business_id','kind','title','body','is_published'] ELSE ARRAY['business_id','kind','title','body','is_published'] END)
+      ) AS required(role_name,relation_name,privilege_name,fields)
+      CROSS JOIN LATERAL unnest(required.fields) AS needed(field)
+      LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid=to_regclass('public.' || required.relation_name)
+        AND a.attname=needed.field AND a.attnum>0 AND NOT a.attisdropped
+      WHERE (required.role_name='anon' OR $1 <> 'feed')
+        AND has_column_privilege(required.role_name,a.attrelid,a.attnum,required.privilege_name) IS DISTINCT FROM true
+    ) AS available`, [operation]);
+  return access.available;
+}
+
+// The history routine resolves the listing status itself. Only current
+// claim state and the private catalogue project ownedClaimVisible directly.
+function canReadManagement(db, extra = []) {
+  return canReadOwnedFields(db, ["name", "is_active", ...extra], {}, "public.qmaps_is_demo_place(uuid,text)");
+}
+
+async function readOwnedFields(viewer, place, columns, unavailable, statement, related) {
+  return scoped(viewer, async db => {
+    if (!await canReadOwnedFields(db, columns, related)) throw new ApiError(503, unavailable);
+    return db.query(statement, [place, viewer]);
+  }, { readOnly: true });
+}
+
+async function writeOwnedSection(res, viewer, code, signature, write, { dependency = null, receipt } = {}) {
+  const result = await scoped(viewer, async db => {
+    const { rows: [writer] } = await db.query(`
+      SELECT has_function_privilege(to_regprocedure($1),'EXECUTE')
+        AND ($2::text IS NULL OR to_regprocedure($2) IS NOT NULL) AS available`,
+    [signature, dependency]);
+    if (!writer.available) return null;
+    // Some guarded calls need a second SELECT to verify the receipt.
+    if (receipt && !await canReadOwnedFields(db, receipt.columns, receipt.related)) return null;
+    return write(db);
+  });
+  // Once the write has started, an uncertain outcome requires a fresh read.
+  if (result === null) return reply(res, 503, {
+    code, error: "Enregistrement indisponible. Réessayez dans quelques instants.",
+  });
+  return reply(res, 200, result);
+}
+
+function saveOwnedFields(res, viewer, code, signature, statement, values, dependency) {
+  return writeOwnedSection(res, viewer, code, signature,
+    async db => first(await db.query(statement, values)), { dependency });
+}
+
+// Check only the requested operation. A 403 would tell the client to
+// abandon the request ID even when the original submission may have landed.
+async function applicantClaimCapabilities(db, required, includeDetails) {
+  const details = includeDetails ? `,
+      (${applicantClaimRejectionCodeReady}) AS "includeRejectionCode",
       (${claimWithdrawalContextReady}) AS "includeWithdrawal",
-      (${claimWithdrawalReady}) AS "canWithdraw"`,
-  );
+      (${claimWithdrawalReady}) AS "canWithdraw"` : "";
+  const { rows: [capabilities] } = await db.query(`SELECT (${required}) AS available${details}`);
   return capabilities;
+}
+async function claimReadCapabilities(db, required, includeDetails) {
+  const capabilities = await applicantClaimCapabilities(db, required, includeDetails);
+  if (!capabilities.available) throw new ApiError(503, "Service de revendication temporairement indisponible");
+  return includeDetails ? capabilities : undefined;
 }
 async function publicPlaceMenuAvailable(db) {
   const { rows: [{ ready }] } = await db.query(`SELECT has_function_privilege(
     current_user, to_regprocedure('${publicMenuSignature}'), 'EXECUTE') IS TRUE AS ready`);
   return ready;
 }
+function signupNotAttempted(res) {
+  return reply(res, 503, {
+    code: "waitlist_signup_not_attempted", error: "Inscription temporairement indisponible.",
+  });
+}
+
+// Reading or cancelling an existing receipt doesn't require intake to be open.
+async function ownWaitlistAvailable(db, operation = "read") {
+  const related = { guest_requests: ["id", "business_id", "user_id", "kind", "status"] };
+  if (operation === "signup") related.guest_services = ["business_id", "waitlist", "reservations"];
+  if (!await canReadOwnedFields(db, [], related)) {
+    if (operation !== "read") return false;
+    throw new ApiError(503, "Lecture de la demande temporairement indisponible.");
+  }
+  if (operation !== "signup") return true;
+  const { rows: [access] } = await db.query(`
+    SELECT count(*)=4 AND bool_and(has_column_privilege(attrelid,attnum,'INSERT')) AS available
+    FROM pg_catalog.pg_attribute
+    WHERE attrelid=to_regclass('public.guest_requests') AND NOT attisdropped
+      AND attname IN ('business_id','kind','party_size','guest_name')`);
+  return access.available;
+}
+
 async function ownWaitlistStatus(db, place, viewer, request) {
   // Merchant access to this table must not broaden this customer-side read.
   const { rows: [row] } = await db.query(
@@ -373,6 +666,15 @@ async function ownWaitlistStatus(db, place, viewer, request) {
 }
 
 async function cancelOwnWaitlist(db, place, viewer, request, expected) {
+  if (!await ownWaitlistAvailable(db, "cancel")) return null;
+  const { rows: [access] } = await db.query(
+    "SELECT has_column_privilege('public.guest_requests','status','UPDATE') AS available",
+  );
+  if (!access.available) {
+    const current = await ownWaitlistStatus(db, place, viewer, request);
+    if (current.status !== expected) throw new ApiError(409, "La demande a déjà changé");
+    return null;
+  }
   const { rows: [row] } = await db.query(
     `UPDATE public.guest_requests SET status='cancelled'
      WHERE business_id=$1 AND user_id=$2 AND id=$3 AND kind='waitlist' AND status=$4
@@ -479,13 +781,16 @@ async function route(req, res) {
     const { rows: [schema] } = await pool.query(`
       WITH dependencies AS (
         SELECT to_regclass('qmaps_private.accounts') AS accounts,
-               to_regclass('qmaps_private.place_creation_requests') AS receipt,
                to_regclass('public.businesses') AS businesses
       )
       SELECT coalesce(has_schema_privilege(to_regnamespace('qmaps_private'), 'USAGE')
         AND has_table_privilege(accounts, 'SELECT')
-        AND has_table_privilege(receipt, 'SELECT')
-        AND has_table_privilege(receipt, 'INSERT')
+        -- Login locks the account FOR SHARE. The console counts media rows.
+        -- Both operations accept a grant on any one column.
+        AND has_any_column_privilege(accounts, 'UPDATE')
+        AND has_any_column_privilege(to_regclass('qmaps_private.media'), 'SELECT')
+        AND has_table_privilege(to_regclass('qmaps_private.sessions'), 'DELETE')
+        AND has_table_privilege(to_regclass('qmaps_private.attempts'), 'DELETE')
         AND to_regprocedure('qmaps_private.qmaps_public_review_totals(uuid)') IS NOT NULL
         AND (${ownerMenuReady})
         AND (${ownerOperatingStatusReady})
@@ -493,39 +798,122 @@ async function route(req, res) {
         AND (${ownerMenuDraftReady})
         AND (${ownerMenuDraftEditReady})
         AND (${ownerTransferReady})
+        -- The previous API can read this same database during rollback.
+        -- Both triggers must be active for ordinary application writes.
+        AND EXISTS (
+          SELECT 1 FROM pg_catalog.pg_trigger
+          WHERE tgrelid=businesses AND tgname='qmaps_clear_transferred_cover'
+            AND tgfoid=to_regprocedure('qmaps_private.clear_transferred_cover()')
+            AND tgenabled IN ('O','A')
+        )
+        AND EXISTS (
+          SELECT 1 FROM pg_catalog.pg_trigger
+          WHERE tgrelid=to_regclass('qmaps_private.gallery_covers') AND tgname='qmaps_check_cover_owner'
+            AND tgfoid=to_regprocedure('qmaps_private.check_cover_owner()')
+            AND tgenabled IN ('O','A')
+        )
+        AND EXISTS (
+          SELECT 1 FROM pg_catalog.pg_trigger
+          WHERE tgrelid=to_regclass('public.reviews') AND tgname='qmaps_check_review_attribution'
+            AND tgfoid=to_regprocedure('qmaps_private.check_review_attribution()')
+            AND tgenabled IN ('O','A')
+        )
         AND (${ownerTransferPagingReady})
         AND (${ownerTransferInitiationReady})
         AND (${ownerReviewsReady})
         AND (${ownerPostWithdrawalReady})
         AND (${ownerPostEditReady})
+        AND (${directoryPreferenceKeyReady})
+        AND (${claimStateReady})
+        AND (${claimSubmissionReceiptReady})
+        AND (${claimSubmissionReady})
+        AND (${legacyClaimSubmissionReady})
         AND (${claimRejectionReady})
+        AND (${claimQueueReady})
+        AND (${claimDecisionReady})
+        AND (${claimDecisionReceiptReady})
         AND (${claimDecisionHistoryReady})
         AND (${listingReportModerationReady})
+        AND (${ownClaimHistoryReady})
         AND (${ownReviewHistoryReady})
         AND (${messagingReady})
+        -- Withdrawal readiness includes the validation trigger shared by all claim writers.
         AND (${claimWithdrawalReady})
+        AND (${linkedClaimWithdrawalReady})
         AND has_function_privilege('anon',to_regprocedure('${publicMenuSignature}'),'EXECUTE') IS TRUE
         AND has_function_privilege('authenticated',to_regprocedure('${publicMenuSignature}'),'EXECUTE') IS TRUE
+        AND has_function_privilege('authenticated',
+          to_regprocedure('public.qmaps_show_verified_restaurant_category(uuid,text,text)'),'EXECUTE') IS TRUE
+        -- A public listing and a scoped claim decision resolve these
+        -- functions under different roles, independently of the gateway.
         AND NOT EXISTS (
-          -- The scoped owner catalogue and direct editor reads use column grants.
+          SELECT 1 FROM (VALUES ('anon'::name), ('authenticated'::name)) AS scoped(role_name)
+          WHERE has_schema_privilege(role_name,to_regnamespace('auth'),'USAGE') IS DISTINCT FROM true
+             OR has_function_privilege(role_name,to_regprocedure('public.qmaps_is_demo_place(uuid,text)'),'EXECUTE') IS DISTINCT FROM true
+             OR has_function_privilege(role_name,to_regprocedure('public.qmaps_can_see_publisher(uuid)'),'EXECUTE') IS DISTINCT FROM true
+             OR has_function_privilege(role_name,to_regprocedure('auth.uid()'),'EXECUTE') IS DISTINCT FROM true
+             OR has_function_privilege(role_name,to_regprocedure('public.has_role(uuid,public.app_role)'),'EXECUTE') IS DISTINCT FROM true
+        )
+        AND NOT EXISTS (
+          -- Session and console queries use the gateway. Scoped queries
+          -- switch to authenticated, which has separate column grants.
+          SELECT 1 FROM (VALUES
+            (current_user, 'qmaps_private.sessions', 'SELECT', ARRAY['token_hash','user_id','expires_at']),
+            (current_user, 'qmaps_private.sessions', 'INSERT', ARRAY['token_hash','user_id','expires_at']),
+            (current_user, 'qmaps_private.attempts', 'SELECT', ARRAY['key','expires_at','attempts']),
+            (current_user, 'qmaps_private.attempts', 'INSERT', ARRAY['key','expires_at','attempts']),
+            (current_user, 'qmaps_private.attempts', 'UPDATE', ARRAY['attempts']),
+            (current_user, 'public.businesses', 'SELECT', ARRAY['is_active']),
+            -- Both creation routes write the listing as its owner. The keyed
+            -- route reads and records the receipt under the gateway role.
+            ('authenticated', 'public.businesses', 'INSERT', ARRAY['name','city','address','owner_user_id']),
+            (current_user, 'qmaps_private.place_creation_requests', 'SELECT', ARRAY['user_id','request_id','place_id','payload_hash','name','city']),
+            (current_user, 'qmaps_private.place_creation_requests', 'INSERT', ARRAY['user_id','request_id','place_id','payload_hash','name','city']),
+            ('authenticated', 'public.user_roles', 'SELECT', ARRAY['user_id','role']),
+            -- Both listing views read the storefront action. Only the anonymous
+            -- feed orders by created_at. Idempotent owner posts also supply id.
+            ('anon', 'public.business_content', 'SELECT', ARRAY['id','business_id','kind','title','body','link_url','is_published','created_at']),
+            ('authenticated', 'public.business_content', 'SELECT', ARRAY['id','business_id','kind','title','body','link_url','is_published']),
+            ('authenticated', 'public.business_content', 'INSERT', ARRAY['id','business_id','kind','title','body','is_published']),
+            -- GET settings uses anon. The join policy also reads settings as the requester.
+            ('anon', 'public.guest_services', 'SELECT', ARRAY['business_id','reservations','waitlist']),
+            ('authenticated', 'public.guest_services', 'SELECT', ARRAY['business_id','reservations','waitlist']),
+            ('authenticated', 'public.guest_services', 'INSERT', ARRAY['business_id','reservations','waitlist']),
+            ('authenticated', 'public.guest_services', 'UPDATE', ARRAY['reservations','waitlist']),
+            ('authenticated', 'public.guest_requests', 'SELECT', ARRAY['id','business_id','user_id','kind','guest_name','party_size','status','created_at']),
+            ('authenticated', 'public.guest_requests', 'INSERT', ARRAY['business_id','kind','guest_name','party_size']),
+            ('authenticated', 'public.guest_requests', 'UPDATE', ARRAY['status']),
+            ('authenticated', 'public.categories', 'SELECT', ARRAY['id','slug','name','icon','sort_order','is_active']),
+            ('authenticated', 'public.business_categories', 'SELECT', ARRAY['business_id','category_id']),
+            ('authenticated', 'public.qmaps_effective_directory_categories', 'SELECT', ARRAY['business_id','category_id']),
+            ('authenticated', 'public.qmaps_verified_restaurant_categories', 'SELECT', ARRAY['business_id','category_id']),
+            ('authenticated', 'public.qmaps_directory_preferences', 'SELECT', ARRAY['user_id','business_id','viewed_at','dismissed']),
+            ('authenticated', 'public.qmaps_directory_preferences', 'INSERT', ARRAY['user_id','business_id','viewed_at','dismissed']),
+            ('authenticated', 'public.qmaps_directory_preferences', 'UPDATE', ARRAY['viewed_at','dismissed'])
+          ) AS required(role_name,relation_name,privilege_name,columns_needed)
+          CROSS JOIN LATERAL unnest(required.columns_needed) AS needed(column_name)
+          LEFT JOIN pg_catalog.pg_attribute AS a ON a.attrelid=to_regclass(required.relation_name)
+            AND a.attname=needed.column_name AND a.attnum>0 AND NOT a.attisdropped
+          WHERE has_column_privilege(required.role_name,a.attrelid,a.attnum,required.privilege_name) IS DISTINCT FROM true
+        )
+        AND NOT EXISTS (
+          -- Both roles open listings and search the directory (including
+          -- nearby). These reads also cover the owner's direct editor columns.
           SELECT 1 FROM (VALUES ('id'), ('name'), ('city'), ('owner_user_id'), ('description'),
             ('is_active'), ('status'), ('phone'), ('website'), ('address'), ('region'),
             ('postal_code'), ('latitude'), ('longitude'), ('hours_json'), ('hours'), ('special_hours'),
             ('founding_year'), ('business_history'), ('attributes'), ('amenities'), ('payment_methods'),
-            ('languages'), ('accessibility')) AS needed(column_name)
+            ('languages'), ('accessibility'), ('is_claimed'), ('price_level'), ('avg_rating'),
+            ('reviews_count'), ('is_open'), ('image_url'), ('photos'), ('created_at'), ('location')
+          ) AS needed(column_name)
+          CROSS JOIN (VALUES ('anon'::name), ('authenticated'::name)) AS scoped(role_name)
           LEFT JOIN pg_catalog.pg_attribute AS attribute ON attribute.attrelid=businesses
             AND attribute.attname=needed.column_name AND attribute.attnum>0 AND NOT attribute.attisdropped
-          WHERE has_column_privilege('authenticated',businesses,attribute.attnum,'SELECT') IS DISTINCT FROM true
+          WHERE has_column_privilege(scoped.role_name,businesses,attribute.attnum,'SELECT') IS DISTINCT FROM true
         )
         AND NOT EXISTS (
           SELECT 1 FROM (VALUES
-            ('public.qmaps_own_place_claim_history(uuid)'),
-            ('public.qmaps_place_claim_state(uuid)'),
-            ('public.qmaps_submit_place_claim(uuid,text,text,text)'),
-            ('public.qmaps_submit_place_claim_with_receipt(uuid,text,text,text,uuid)'),
-            ('public.qmaps_read_place_claim_submission(uuid,uuid)'),
             ('public.qmaps_pending_place_claims_with_availability()'),
-            ('public.qmaps_read_place_claim_decision(uuid)'),
             ('public.qmaps_decide_place_claim(uuid,text,boolean)'),
             ('public.qmaps_edit_owned_place_profile(uuid,text,text)'),
             ('public.qmaps_edit_owned_place_profile_guarded(uuid,text,text,text,text)'),
@@ -554,7 +942,11 @@ async function route(req, res) {
           WHERE has_function_privilege(to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
         ), false) AS ready
       FROM dependencies
-    `);
+    `).catch(error => {
+      // Schema lookup itself can fail if the gateway loses USAGE.
+      if (error.code === "42501") return { rows: [] };
+      throw error;
+    });
     if (schema?.ready !== true) throw new ApiError(503, "Service temporairement indisponible");
     return reply(res, 200, {
       service: "QMAPS",
@@ -607,12 +999,26 @@ async function route(req, res) {
     const change = method === "PUT" ? menuDraftContentInput(await body(req, 32768)) : null;
     try {
       const result = await scoped(viewer, async db => {
-        const { rows: [{ available }] } = await db.query(`SELECT ((${ownerMenuDraftEditReady}) AND (${ownerMenuReady})) AS available`);
-        if (!available) throw new ApiError(404, "Introuvable");
-        if (!change) return db.query("SELECT * FROM public.qmaps_read_owned_menu_draft_content($1,$2)", [placeId, itemId]);
+        const { rows: [access] } = await db.query(`SELECT ${draftReadGrant} AS readable,
+          ${draftWriteGrant} AS writable, (${ownerMenuReady}) AS ready`);
+        if (access.readable === null && access.writable === null) throw new ApiError(404, "Introuvable");
+        if (!access.readable) {
+          if (change) return null;
+          throw new ApiError(503, "Lecture du brouillon temporairement indisponible.");
+        }
+        if (!change || !access.writable || !access.ready) {
+          // The receipt also checks current ownership, visibility and currency.
+          const receipt = await db.query("SELECT * FROM public.qmaps_read_owned_menu_draft_content($1,$2)", [placeId, itemId]);
+          return change && receipt.rowCount ? null : receipt;
+        }
         return db.query("SELECT * FROM public.qmaps_set_owned_menu_draft_content($1,$2,$3,$4,$5,$6,$7,true)",
           [placeId, itemId, ...change]);
       }, { readOnly: method === "GET" });
+      // Only the preflight can prove no mutation was attempted. A failure
+      // during the write must still be reconciled by reading its receipt.
+      if (result === null) return reply(res, 503, {
+        code: "menu_draft_content_not_attempted", error: "Modification du brouillon temporairement indisponible.",
+      });
       return reply(res, 200, first(result));
     } catch (error) {
       if (error?.code === "P4090") throw new ApiError(409, "Le brouillon a changé depuis sa lecture");
@@ -629,16 +1035,26 @@ async function route(req, res) {
     if (placeId.length !== 36 || !uuidValue.test(placeId)) throw new ApiError(404, "Introuvable");
     if (method === "GET" && exactRequest) {
       const requestId = claimRequestId({ requestId: exactRequest });
-      const result = await scoped(viewer, db =>
-        db.query("SELECT * FROM public.qmaps_read_owned_menu_draft($1,$2)", [placeId, requestId]), { readOnly: true });
+      const result = await scoped(viewer, async db => {
+        const { readable } = await editorRoutines(db, menuDraftReader, menuDraftWriter);
+        if (!readable) throw new ApiError(503, "Lecture du reçu du brouillon temporairement indisponible.");
+        return db.query("SELECT * FROM public.qmaps_read_owned_menu_draft($1,$2)", [placeId, requestId]);
+      }, { readOnly: true });
       return reply(res, 200, first(result));
     }
     if (method === "POST" && !exactRequest) {
       const values = menuDraftInput(await body(req, 32768));
       try {
-        const result = await scoped(viewer, db => db.query(
-          "SELECT * FROM public.qmaps_create_owned_menu_draft($1,$2,$3,$4,$5,$6)", [placeId, ...values],
-        ));
+        const result = await scoped(viewer, async db => {
+          // Do not create an item if its receipt cannot be checked after a lost response.
+          const { readable, writable } = await editorRoutines(db, menuDraftReader, menuDraftWriter);
+          if (!readable || !writable) return null;
+          return db.query("SELECT * FROM public.qmaps_create_owned_menu_draft($1,$2,$3,$4,$5,$6)", [placeId, ...values]);
+        });
+        // Only the preflight can prove this POST never reached the writer.
+        if (result === null) return reply(res, 503, {
+          code: "menu_draft_not_attempted", error: "Création du brouillon temporairement indisponible.",
+        });
         return reply(res, 201, first(result));
       } catch (error) {
         if (error?.code === "P4090") throw new ApiError(409, "La référence du brouillon est déjà utilisée.");
@@ -660,10 +1076,20 @@ async function route(req, res) {
     const change = method === "PUT" ? ownerMenuAvailabilityFields(await body(req)) : null;
     try {
       const result = await scoped(viewer, async db => {
-        const { rows: [{ available }] } = await db.query(`SELECT (${ownerMenuReady}) AS available`);
-        if (!available) throw new ApiError(404, "Introuvable");
-        if (cursor) return db.query("SELECT * FROM public.qmaps_list_owned_menu($1,$2,$3)", [place, ...cursor]);
-        if (!change) return db.query("SELECT * FROM public.qmaps_read_owned_menu_availability($1,$2)", [place, item]);
+        const { rows: [access] } = await db.query(`SELECT ${menuListGrant} AS listable,
+          ${menuReadGrant} AS readable, ${menuWriteGrant} AS writable`);
+        if (access.listable === null && access.readable === null && access.writable === null)
+          throw new ApiError(404, "Introuvable");
+        if (cursor) {
+          if (!access.listable) throw new ApiError(503, "Lecture du menu temporairement indisponible.");
+          return db.query("SELECT * FROM public.qmaps_list_owned_menu($1,$2,$3)", [place, ...cursor]);
+        }
+        if (!access.readable) throw new ApiError(503, "Lecture de la disponibilité temporairement indisponible.");
+        if (!change || !access.writable || !access.listable) {
+          const receipt = await db.query("SELECT * FROM public.qmaps_read_owned_menu_availability($1,$2)", [place, item]);
+          if (!change || !receipt.rowCount) return receipt;
+          throw new ApiError(503, "Modification de la disponibilité temporairement indisponible.");
+        }
         return db.query("SELECT * FROM public.qmaps_set_owned_menu_availability($1,$2,$3,$4,$5,true,$6)",
           [place, item, ...change, termsVersion]);
       }, { readOnly: method === "GET" });
@@ -690,9 +1116,15 @@ async function route(req, res) {
     const change = method === "PUT" ? ownedOperatingStatusFields(await body(req)) : null;
     try {
       const result = await scoped(viewer, async db => {
-        const { rows: [{ available }] } = await db.query(`SELECT (${ownerOperatingStatusReady}) AS available`);
-        if (!available) throw new ApiError(404, "Introuvable");
-        if (!change) return db.query("SELECT * FROM public.qmaps_read_owned_operating_status($1)", [place]);
+        // The catalogue and health checks require both routines. An editor
+        // already open can still verify the receipt when only the writer is down.
+        const { readable, writable } = await editorRoutines(db, operatingStatusReader, operatingStatusWriter);
+        if (!readable) throw new ApiError(503, "Lecture du statut d’activité temporairement indisponible.");
+        if (!change || !writable) {
+          const receipt = await db.query("SELECT * FROM public.qmaps_read_owned_operating_status($1)", [place]);
+          if (!change || !receipt.rowCount) return receipt;
+          throw new ApiError(503, "Modification du statut d’activité temporairement indisponible.");
+        }
         return db.query("SELECT * FROM public.qmaps_set_owned_operating_status($1,$2,$3,$4,true)", [place, ...change]);
       }, { readOnly: method === "GET" });
       return reply(res, 200, first(result));
@@ -709,23 +1141,38 @@ async function route(req, res) {
     checkExpectedAccount(url.searchParams, viewer);
     const place = ownerStorefrontAction[1];
     if (place.length !== 36 || !uuidValue.test(place)) throw new ApiError(404, "Introuvable");
-    const readAction = () => scoped(viewer, db =>
-      db.query("SELECT * FROM public.qmaps_read_owned_storefront_action($1)", [place]), { readOnly: true });
-    if (method === "GET") return reply(res, 200, first(await readAction()));
-    const change = storefrontActionUpdate(await body(req, 65536));
-    if (change.published) {
+    const change = method === "PUT" ? storefrontActionUpdate(await body(req, 65536)) : null;
+    let termsError;
+    if (change?.published) {
       try {
         await requirePublishingTerms(viewer);
       } catch (error) {
-        if (error instanceof ApiError && error.status === 403) first(await readAction());
-        throw error;
+        if (!(error instanceof ApiError && error.status === 403)) throw error;
+        termsError = error;
       }
     }
     try {
-      const result = await scoped(viewer, db => db.query(
-        "SELECT * FROM public.qmaps_set_owned_storefront_action($1,$2,$3,$4,$5,$6)",
-        [place, change.expected, change.title, change.body, change.linkUrl, change.published],
-      ));
+      const result = await scoped(viewer, async db => {
+        const { readable, writable } = await editorRoutines(db, storefrontActionReader, storefrontActionWriter);
+        if (!readable) {
+          if (change) return null;
+          throw new ApiError(503, "Lecture du bouton d’action temporairement indisponible.");
+        }
+        if (!change || !writable || termsError) {
+          // Check ownership before reporting a refusal. Keep receipts readable
+          // even when this editor is no longer offered in the catalogue.
+          const receipt = await db.query("SELECT * FROM public.qmaps_read_owned_storefront_action($1)", [place]);
+          if (!change || !receipt.rowCount) return receipt;
+          if (termsError) throw termsError;
+          return null;
+        }
+        return db.query("SELECT * FROM public.qmaps_set_owned_storefront_action($1,$2,$3,$4,$5,$6)",
+          [place, change.expected, change.title, change.body, change.linkUrl, change.published]);
+      }, { readOnly: method === "GET" || !!termsError });
+      // Never tell the client a retry is safe after dispatching the write.
+      if (result === null) return reply(res, 503, {
+        code: "storefront_action_not_attempted", error: "Enregistrement du bouton d’action temporairement indisponible.",
+      });
       return reply(res, 200, first(result));
     } catch (error) {
       if (error?.code === "P4090") throw new ApiError(409, "Le bouton d’action a changé depuis sa lecture");
@@ -742,34 +1189,49 @@ async function route(req, res) {
     const decision = rawDecision?.toLowerCase();
     if (method === "GET" && target?.toLowerCase() === "requests" && rawDecision) {
       const requestId = claimRequestId({ requestId: rawDecision });
-      const result = await scoped(viewer, db =>
-        db.query("SELECT * FROM public.qmaps_read_owner_transfer_initiation($1)", [requestId]), { readOnly: true });
+      const result = await scoped(viewer, async db => {
+        if (!await transferAvailable(db, `(${transferIntakeStore}) AND (${transferCreationReceiptReady})`))
+          throw new ApiError(503, "Reçu de création temporairement indisponible");
+        return db.query("SELECT * FROM public.qmaps_read_owner_transfer_initiation($1)", [requestId]);
+      }, { readOnly: true });
       return reply(res, 200, first(result));
     }
     if (method === "POST" && !target) {
       try {
         const result = await scoped(viewer, async db => {
-          const roles = await db.query("SELECT public.has_role(auth.uid(),'admin') AS allowed");
-          if (!roles.rows[0].allowed) throw new ApiError(403, "Accès administrateur requis");
+          const available = await transferAvailable(db,
+            `(${transferQueueStore}) AND (${transferWriteReady}) AND (${transferIntakeStore}) AND (${transferCreationReady})`);
           const fields = ownerTransferInitiation(await body(req));
+          if (!available) return null;
           return db.query("SELECT * FROM public.qmaps_create_owner_transfer_initiation($1,$2,$3,$4,$5)", fields);
+        }).catch(onConstraintRollback("public.business_owner_transfer_requests", "qmaps_private.owner_transfer_initiations"));
+        if (result === null || result === constraintRolledBack) return reply(res, 503, {
+          code: result === null ? "transfer_creation_not_attempted" : "transfer_creation_rolled_back",
+          error: "Création indisponible. Vérifiez à nouveau le transfert avant de confirmer.",
         });
         return reply(res, 201, first(result));
       } catch (error) {
-        if (error?.code === "P4090") throw new ApiError(409, "Le transfert ne peut pas être enregistré dans cet état.");
+        if (error?.code === "P4090") return reply(res, 409, {
+          code: "transfer_creation_conflict",
+          error: "Le transfert ne peut pas être enregistré dans cet état.",
+        });
         throw error;
       }
     }
-    if (method === "GET" && target?.toLowerCase() === "page" && !decision) {
+    const paged = target?.toLowerCase() === "page";
+    if (method === "GET" && !decision && (!target || paged)) {
+      // A missing queue function is not a change in the viewer's role.
+      // Keep the other projection and the individual receipt independent.
+      const queueReady = paged ? ownerTransferPagingReady : transferListReady;
       const result = await scoped(viewer, async db => {
-        const { rows: [{ allowed, available }] } = await db.query(
-          `SELECT public.has_role(auth.uid(),'admin') AS allowed, (${ownerTransferPagingReady}) AS available`,
-        );
-        if (!allowed) throw new ApiError(403, "Accès administrateur requis");
-        if (!available) throw new ApiError(404, "Introuvable");
+        if (!await transferAvailable(db, `(${transferQueueStore}) AND (${transferVersionReady}) AND (${queueReady})`))
+          throw new ApiError(404, "Introuvable");
+        if (!paged)
+          return db.query(`SELECT ${transferProjection} FROM public.qmaps_pending_owner_transfers() q ORDER BY q."createdAt",q.id`);
         const cursor = timestampCursor(url.searchParams, "Curseur de transfert invalide");
-        return db.query(`SELECT * FROM public.qmaps_pending_owner_transfers_page($1,$2) ORDER BY "createdAt",id`, cursor);
+        return db.query(`SELECT ${transferProjection} FROM public.qmaps_pending_owner_transfers_page($1,$2) q ORDER BY q."createdAt",q.id`, cursor);
       }, { readOnly: true });
+      if (!paged) return reply(res, 200, result.rows);
       const items = result.rows.slice(0, ownerTransferPageSize).map(({ cursorTime, ...row }) => row);
       const last = result.rows[ownerTransferPageSize - 1];
       const nextCursor = result.rows.length > ownerTransferPageSize ? encodeTimestampCursor(last.cursorTime, last.id) : null;
@@ -778,21 +1240,45 @@ async function route(req, res) {
     if (target && (target.length !== 36 || !uuidValue.test(target)))
       throw new ApiError(404, "Demande introuvable");
     if (method === "GET" && !decision) {
-      const result = await scoped(viewer, db => target
-        ? db.query("SELECT * FROM public.qmaps_read_owner_transfer_decision($1)", [target])
-        : db.query("SELECT * FROM public.qmaps_pending_owner_transfers()"), { readOnly: true });
-      return reply(res, 200, target ? first(result) : result.rows);
+      const result = await scoped(viewer, async db => {
+        const unavailable = "Reçu du transfert temporairement indisponible";
+        if (!await transferAvailable(db, `(${transferReceiptStore}) AND (${transferReceiptReady})`))
+          throw new ApiError(503, unavailable);
+        // The reader returns an archived decision before consulting the live
+        // queue. A missing table, column or incompatible projection in the
+        // fallback must not prevent reading a decision already archived.
+        try {
+          return await db.query("SELECT * FROM public.qmaps_read_owner_transfer_decision($1)", [target]);
+        } catch (error) {
+          if (["42P01", "42703", "42804", "42883"].includes(error?.code)) throw new ApiError(503, unavailable);
+          throw error;
+        }
+      }, { readOnly: true });
+      return reply(res, 200, first(result));
     }
     if (method === "POST" && target && ["approve", "reject"].includes(decision)) {
-      const [place, previousOwner, successor, note] = ownerTransferDecision(await body(req));
+      const [place, previousOwner, successor, note, reviewVersion] = ownerTransferDecision(await body(req));
       try {
-        const result = await scoped(viewer, db => db.query(
-          "SELECT * FROM public.qmaps_decide_standalone_owner_transfer($1,$2,$3,$4,$5,$6)",
-          [target, place, previousOwner, successor, decision === "approve" ? "approved" : "rejected", note],
+        const result = await scoped(viewer, async db => {
+          if (!await transferAvailable(db, `(${transferDecisionStore}) AND (${transferDecisionReady})`)) return null;
+          return db.query(
+            "SELECT * FROM public.qmaps_decide_reviewed_owner_transfer($1,$2,$3,$4,$5,$6,$7)",
+            [target, place, previousOwner, successor, decision === "approve" ? "approved" : "rejected", note, reviewVersion],
+          );
+        }).catch(onConstraintRollback(
+          "public.business_owner_transfer_requests", "qmaps_private.owner_transfer_decisions",
+          ...(decision === "approve" ? ["public.businesses"] : []),
         ));
+        if (result === null || result === constraintRolledBack) return reply(res, 503, {
+          code: result === null ? "transfer_decision_not_attempted" : "transfer_decision_rolled_back",
+          error: "Décision indisponible. Vérifiez à nouveau le transfert avant de confirmer.",
+        });
         return reply(res, 200, first(result));
       } catch (error) {
-        if (error?.code === "P4090") throw new ApiError(409, "La demande ou le propriétaire a changé.");
+        if (error?.code === "P4090") return reply(res, 409, {
+          code: "transfer_decision_conflict",
+          error: "La demande ou le propriétaire a changé.",
+        });
         throw error;
       }
     }
@@ -805,7 +1291,10 @@ async function route(req, res) {
       throw new ApiError(400, "Compte de lecture invalide");
     checkExpectedAccount(url.searchParams, viewer);
     const result = await scoped(viewer, db => readOwnReview(db, ownReview[1], viewer), { readOnly: true });
-    return reply(res, 200, first(result));
+    // The private receipt and the ownership hint come from the same snapshot.
+    // Keep the existing customer receipt unchanged on unassigned listings too.
+    const { isOwner, ...receipt } = first(result);
+    return reply(res, 200, isOwner ? { ...receipt, isOwner: true } : receipt);
   }
   if (ownReviewHistory && method === "GET") {
     const viewer = requireUser(id);
@@ -820,47 +1309,57 @@ async function route(req, res) {
     }, { readOnly: true });
     return reply(res, 200, { account: viewer, items: history.rows.slice(0, 25), truncated: history.rows.length > 25 });
   }
-  if (ownerPost) {
+  if (ownerPost || (ownerPostContent && (method === "GET" || method === "PUT"))) {
     const viewer = requireUser(id);
     const accounts = url.searchParams.getAll("account");
     if (accounts.length !== 1 || accounts[0].length !== 36 || !uuidValue.test(accounts[0]))
       throw new ApiError(400, "Compte de gestion invalide");
     checkExpectedAccount(url.searchParams, viewer);
-    const readOnly = method === "GET";
-    const sql = readOnly ? "SELECT * FROM public.qmaps_read_owned_post($1,$2)"
-      : "SELECT * FROM public.qmaps_withdraw_owned_post($1,$2)";
-    const result = await scoped(viewer, db => db.query(sql, ownerPost.slice(1)), { readOnly });
-    return reply(res, 200, first(result));
-  }
-  if (ownerPostContent && (method === "GET" || method === "PUT")) {
-    const viewer = requireUser(id);
-    const accounts = url.searchParams.getAll("account");
-    if (accounts.length !== 1 || accounts[0].length !== 36 || !uuidValue.test(accounts[0]))
-      throw new ApiError(400, "Compte de gestion invalide");
-    checkExpectedAccount(url.searchParams, viewer);
-    const targets = ownerPostContent.slice(1);
+    const targets = (ownerPostContent || ownerPost).slice(1);
     if (targets.some(value => value.length !== 36 || !uuidValue.test(value)))
       throw new ApiError(404, "Introuvable");
-    const readContent = () => scoped(viewer, db => db.query(
-      "SELECT * FROM public.qmaps_read_owned_post_content($1,$2)", targets,
-    ), { readOnly: true });
-    if (method === "GET") return reply(res, 200, first(await readContent()));
-    try {
-      await requirePublishingTerms(viewer);
-    } catch (error) {
-      // Keep the same exact scope refusal even for a viewer without terms.
-      // A valid current owner can still read, or withdraw on the #334 route.
-      if (error instanceof ApiError && error.status === 403) first(await readContent());
-      throw error;
+    const readOnly = method === "GET";
+    let fields, termsError;
+    if (method === "PUT") {
+      try {
+        await requirePublishingTerms(viewer);
+      } catch (error) {
+        if (!(error instanceof ApiError && error.status === 403)) throw error;
+        termsError = error;
+      }
+      if (!termsError) fields = ownedPostContentFields(await body(req, postEditBodyLimit));
     }
-    const fields = ownedPostContentFields(await body(req, postEditBodyLimit));
     try {
-      const result = await scoped(viewer, db => db.query(
-        "SELECT * FROM public.qmaps_edit_owned_post_content_guarded($1,$2,$3,$4,$5,$6)", [...targets, ...fields],
-      ));
+      const result = await scoped(viewer, async db => {
+        // Content disappears on withdrawal. The separate status receipt
+        // survives it, so an outage must affect only its own pair of routines.
+        const { readable, writable } = ownerPostContent
+          ? await editorRoutines(db, postContentReader, postEditWriter)
+          : await editorRoutines(db, postStatusReader, postWithdrawalWriter);
+        if (!readable) {
+          if (!readOnly) return null;
+          throw new ApiError(503, "Lecture de l’actualité temporairement indisponible.");
+        }
+        if (readOnly || !writable || termsError) {
+          // Check the exact owner and publication before reporting a refusal.
+          const receipt = await db.query(ownerPostContent
+            ? "SELECT * FROM public.qmaps_read_owned_post_content($1,$2)"
+            : "SELECT * FROM public.qmaps_read_owned_post($1,$2)", targets);
+          if (readOnly || !receipt.rowCount) return receipt;
+          if (termsError) throw termsError;
+          return null;
+        }
+        if (method === "DELETE") return db.query("SELECT * FROM public.qmaps_withdraw_owned_post($1,$2)", targets);
+        return db.query("SELECT * FROM public.qmaps_edit_owned_post_content_guarded($1,$2,$3,$4,$5,$6)",
+          [...targets, ...fields]);
+      }, { readOnly: readOnly || !!termsError });
+      // Only the preflight can prove the writer was never called.
+      if (result === null) return reply(res, 503, ownerPostContent
+        ? { code: "post_edit_not_attempted", error: "Modification de l’actualité temporairement indisponible." }
+        : { code: "post_withdrawal_not_attempted", error: "Retrait de l’actualité temporairement indisponible." });
       return reply(res, 200, first(result));
     } catch (error) {
-      if (error?.code === "P4090") throw new ApiError(409, "La publication a changé depuis sa lecture");
+      if (method === "PUT" && error?.code === "P4090") throw new ApiError(409, "La publication a changé depuis sa lecture");
       throw error;
     }
   }
@@ -880,12 +1379,15 @@ async function route(req, res) {
     res.setHeader("Cache-Control", "private, no-store");
     const viewer = requireUser(id);
     requireBoundAccount(url.searchParams, viewer);
-    const { rows: [request] } = await scoped(viewer, db => db.query(
-      `SELECT id,status FROM public.guest_requests
-       WHERE business_id=$1 AND user_id=$2 AND kind='waitlist'
-       AND status IN ('pending','accepted')`,
-      [currentWaitlist[1], viewer],
-    ), { readOnly: true });
+    const { rows: [request] } = await scoped(viewer, async db => {
+      await ownWaitlistAvailable(db);
+      return db.query(
+        `SELECT id,status FROM public.guest_requests
+         WHERE business_id=$1 AND user_id=$2 AND kind='waitlist'
+         AND status IN ('pending','accepted')`,
+        [currentWaitlist[1], viewer],
+      );
+    }, { readOnly: true });
     return reply(res, 200, { request: request ?? null });
   }
   const ownRequest = ownWaitlistRoute.exec(path);
@@ -893,29 +1395,46 @@ async function route(req, res) {
     res.setHeader("Cache-Control", "private, no-store");
     const viewer = requireUser(id);
     checkExpectedAccount(url.searchParams, viewer);
-    if (method === "GET") return reply(res, 200, await scoped(viewer,
-      db => ownWaitlistStatus(db, ownRequest[1], viewer, ownRequest[2]), { readOnly: true }));
+    if (method === "GET") return reply(res, 200, await scoped(viewer, async db => {
+      await ownWaitlistAvailable(db);
+      return ownWaitlistStatus(db, ownRequest[1], viewer, ownRequest[2]);
+    }, { readOnly: true }));
     if (url.searchParams.getAll("account").length !== 1 || !url.searchParams.get("account"))
       throw new ApiError(400, "Compte de la demande requis");
     const change = await body(req, 1024);
     if (Object.keys(change).length !== 2 || !["pending", "accepted"].includes(change.from) || change.to !== "cancelled")
       throw new ApiError(400, "Annulation de liste d’attente invalide");
-    return reply(res, 200, await scoped(viewer,
-      db => cancelOwnWaitlist(db, ownRequest[1], viewer, ownRequest[2], change.from)));
+    const result = await scoped(viewer,
+      db => cancelOwnWaitlist(db, ownRequest[1], viewer, ownRequest[2], change.from));
+    if (result === null) return reply(res, 503, {
+      code: "waitlist_cancellation_not_attempted", error: "Annulation temporairement indisponible.",
+    });
+    return reply(res, 200, result);
   }
   const waitlist = ownerWaitlistRoute.exec(path);
   if (waitlist && (method === "GET" || (waitlist[2] && method === "PATCH"))) {
     res.setHeader("Cache-Control", "private, no-store");
     const viewer = requireUser(id);
     checkExpectedAccount(url.searchParams, viewer);
-    if (!waitlist[2]) {
-      const cursor = waitlistCursor(url.searchParams);
-      return reply(res, 200, await scoped(viewer, db => ownerWaitlist(db, waitlist[1], viewer, cursor), { readOnly: true }));
-    }
-    if (method === "GET") return reply(res, 200, await scoped(viewer,
-      db => ownerWaitlistStatus(db, waitlist[1], viewer, waitlist[2]), { readOnly: true }));
-    const transition = waitlistTransition(await body(req));
-    return reply(res, 200, await scoped(viewer, db => decideWaitlist(db, waitlist[1], viewer, waitlist[2], transition)));
+    const [, place, request] = waitlist;
+    const cursor = !request && waitlistCursor(url.searchParams);
+    const transition = method === "PATCH" && waitlistTransition(await body(req));
+    const result = await scoped(viewer, async db => {
+      // A receipt needs neither the guest's details nor write access.
+      const fields = ["id", "business_id", "kind", "status"];
+      if (!request) fields.push("guest_name", "party_size", "created_at");
+      if (!await canReadOwnedFields(db, [], { guest_requests: fields })) {
+        if (transition) return null;
+        throw new ApiError(503, "Lecture de la liste d’attente temporairement indisponible.");
+      }
+      if (!request) return ownerWaitlist(db, place, viewer, cursor);
+      if (!transition) return ownerWaitlistStatus(db, place, viewer, request);
+      return decideWaitlist(db, place, viewer, request, transition);
+    }, { readOnly: method === "GET" });
+    if (result === null) return reply(res, 503, {
+      code: "waitlist_decision_not_attempted", error: "Décision temporairement indisponible.",
+    });
+    return reply(res, 200, result);
   }
   if (path === "/v1/me/claims" && method === "GET") {
     res.setHeader("Cache-Control", "private, no-store");
@@ -923,8 +1442,13 @@ async function route(req, res) {
     const after = ownClaimHistoryCursor(url.searchParams);
     checkExpectedAccount(url.searchParams, viewer);
     return reply(res, 200, await scoped(viewer, async db => {
-      const { rows: [capability] } = await db.query(`SELECT (${claimWithdrawalContextReady}) AS available`);
-      return ownClaimHistory(db, after, hasExactAccount(url.searchParams, viewer) && capability.available);
+      const { rows: [capability] } = await db.query(
+        `SELECT (${ownClaimHistoryReady}) AS available, (${claimWithdrawalContextReady}) AS withdrawals`,
+      );
+      // A reader can become unavailable between pages without invalidating the session.
+      if (!capability.available || !await canReadManagement(db))
+        throw new ApiError(503, "Suivi des demandes temporairement indisponible");
+      return ownClaimHistory(db, after, hasExactAccount(url.searchParams, viewer) && capability.withdrawals);
     }, { readOnly: true }));
   }
   if (placeClaimWithdrawal && ["GET", "POST"].includes(method)) {
@@ -934,17 +1458,34 @@ async function route(req, res) {
     const [, place, claim] = placeClaimWithdrawal;
     const subject = { account: viewer, placeId: place.toLowerCase(), claimId: claim.toLowerCase() };
     const write = method === "POST";
-    return reply(res, 200, await scoped(viewer, async db => {
-      const readiness = write ? claimWithdrawalReady : claimWithdrawalReceiptReady;
-      const { rows: [capability] } = await db.query(`SELECT (${readiness}) AS available`);
-      if (!capability.available) throw new ApiError(404, "Retrait des demandes indisponible");
-      if (write) {
-        const data = await body(req, 1024);
-        if (Object.keys(data).length !== 1 || data.confirmed !== true)
-          throw new ApiError(400, "Confirmation du retrait requise");
+    if (url.searchParams.has("requestId")) {
+      if (write) throw new ApiError(400, "Référence de dépôt réservée à la lecture");
+      subject.requestId = claimReceiptRequestId(url.searchParams);
+    }
+    if (write) {
+      const data = await body(req, 1024);
+      if (Object.keys(data).length !== 1 || data.confirmed !== true)
+        throw new ApiError(400, "Confirmation du retrait requise");
+    }
+    const result = await scoped(viewer, async db => {
+      const readiness = write ? claimWithdrawalReady :
+        subject.requestId ? linkedClaimWithdrawalReady : claimWithdrawalReceiptReady;
+      const storage = subject.requestId ? linkedWithdrawalReceiptStore : withdrawalReceiptStore;
+      const { rows: [capability] } = await db.query(
+        `SELECT (${readiness}) AS available, (${storage}) AS "storageReady"`,
+      );
+      if (!capability.available || !capability.storageReady) {
+        if (write) return null;
+        if (!capability.storageReady) throw new ApiError(503, "Lecture du retrait temporairement indisponible");
+        throw new ApiError(404, "Retrait des demandes indisponible");
       }
       return claimWithdrawal(db, subject, write);
-    }, { readOnly: !write }));
+    }, { readOnly: !write }).catch(write ? onConstraintRollback("public.business_claim_requests") : undefined);
+    if (result === null || result === constraintRolledBack) return reply(res, 503, {
+      code: result === null ? "claim_withdrawal_not_attempted" : "claim_withdrawal_rolled_back",
+      error: "Retrait indisponible. Vérifiez la demande avant de confirmer à nouveau.",
+    });
+    return reply(res, 200, result);
   }
   if (claimSubmission) {
     const viewer = requireUser(id);
@@ -954,23 +1495,42 @@ async function route(req, res) {
     checkExpectedAccount(url.searchParams, viewer);
     const requestId = claimReceiptRequestId(url.searchParams);
     return reply(res, 200, await scoped(viewer, async db =>
-      readClaimSubmission(db, claimSubmission[1], requestId, await applicantClaimCapabilities(db)), { readOnly: true }));
+      readClaimSubmission(db, claimSubmission[1], requestId,
+        await claimReadCapabilities(db, claimSubmissionReceiptReady, true)), { readOnly: true }));
   }
   if (placeClaim && ["GET", "POST"].includes(method)) {
     requireUser(id);
-    checkExpectedAccount(url.searchParams, id);
+    checkExpectedAccount(url.searchParams, id, "Compte de revendication invalide");
     const placeId = placeClaim[1];
     const bound = hasExactAccount(url.searchParams, id);
     if (method === "GET") {
-      return reply(res, 200, await scoped(id, async db =>
-        readClaim(db, placeId, bound ? await applicantClaimCapabilities(db) : undefined), { readOnly: true }));
+      return reply(res, 200, await scoped(id, async db => {
+        if (!await canReadManagement(db, ["status"]))
+          throw new ApiError(503, "Service de revendication temporairement indisponible");
+        return readClaim(db, placeId, await claimReadCapabilities(db, claimStateReady, bound));
+      }, { readOnly: true }));
     }
-    const input = await body(req, undefined, { strictUtf8: true });
+    // Each of the 120 + 254 + 1,000 code points may need 12 bytes in
+    // escaped JSON. Leave room for the field names and optional request ID.
+    const input = await body(req, 18 * 1024);
     const contact = claimContact(input);
     const requestId = claimRequestId(input);
-    return reply(res, 200, await scoped(id, db => submitClaim(db, placeId, contact, requestId, {
-      rejectedReplayCapabilities: bound ? () => applicantClaimCapabilities(db) : undefined,
-    })));
+    const result = await scoped(id, async db => {
+      const required = requestId ? claimSubmissionReady : legacyClaimSubmissionReady;
+      const includeDetails = bound && requestId !== undefined;
+      const capabilities = await applicantClaimCapabilities(db, `${claimWriteReady} AND (${required})`, includeDetails);
+      if (!capabilities.available) return null;
+      return submitClaim(db, placeId, contact, requestId, {
+        rejectedReplayCapabilities: includeDetails ? () => capabilities : undefined,
+      });
+    }).catch(onConstraintRollback("public.business_claim_requests"));
+    // Neither outcome rules out a committed receipt for an earlier POST
+    // under the same reference.
+    if (result === null || result === constraintRolledBack) return reply(res, 503, {
+      code: result === null ? "claim_submission_not_attempted" : "claim_submission_rolled_back",
+      error: "Dépôt indisponible. Vérifiez votre demande avant de réessayer.",
+    });
+    return reply(res, 200, result);
   }
   if (claimDecisionHistory && method === "GET") {
     const viewer = requireUser(id);
@@ -980,45 +1540,65 @@ async function route(req, res) {
     checkExpectedAccount(url.searchParams, viewer);
     return reply(res, 200, await scoped(viewer, async db => {
       const { rows: [access] } = await db.query(
-        `SELECT public.has_role(auth.uid(),'admin') AS allowed, (${claimDecisionHistoryReady}) AS available`,
+        `SELECT public.has_role(auth.uid(),'admin') AS allowed,
+          (${claimDecisionHistoryReady}) AS available, (${claimReviewHistoryStore}) AS "storageReady"`,
       );
       if (!access.allowed) throw new ApiError(403, "Accès administrateur requis");
+      if (!access.storageReady) throw new ApiError(503, "Historique des décisions temporairement indisponible");
       if (!access.available) throw new ApiError(404, "Historique des décisions indisponible");
       return { account: viewer, items: await recentClaimDecisions(db) };
     }, { readOnly: true }));
   }
   if (consoleClaim && (consoleClaim[2] ? method === "POST" : method === "GET")) {
     requireUser(id);
-    checkExpectedAccount(url.searchParams, id);
-    if (method === "GET") return reply(res, 200, await scoped(id, consoleClaim[1] ? async db => {
-      let includeRejectionCode = false;
-      if (hasExactAccount(url.searchParams, id)) {
-        const { rows: [capability] } = await db.query(`SELECT (${adminClaimRejectionCodeReady}) AS available`);
-        includeRejectionCode = capability.available === true;
-      }
-      return readClaimDecision(db, consoleClaim[1], includeRejectionCode);
-    } : claimQueue, { readOnly: true }));
-    return reply(res, 200, await scoped(id, async db => {
-      const roles = await db.query("SELECT public.has_role(auth.uid(),'admin') AS allowed");
-      if (!roles.rows[0].allowed) throw new ApiError(403, "Accès administrateur requis");
+    checkExpectedAccount(url.searchParams, id, "Compte de revendication invalide");
+    if (method === "GET") return reply(res, 200, await scoped(id, async db => {
+      const claimId = consoleClaim[1];
+      const withReason = claimId && hasExactAccount(url.searchParams, id);
+      // A reader outage must not look like a revoked role or block the other read.
+      const { rows: [access] } = await db.query(`
+        SELECT public.has_role(auth.uid(),'admin') AS allowed,
+          (${claimId ? claimDecisionReceiptReady : claimQueueReady}) AS available,
+          (${withReason ? adminClaimRejectionCodeReady : "false"}) AS reason`);
+      if (!access.allowed) throw new ApiError(403, "Accès refusé");
+      if (!access.available) throw new ApiError(503, "Lecture des demandes temporairement indisponible");
+      return claimId ? readClaimDecision(db, claimId, access.reason) : claimQueue(db);
+    }, { readOnly: true }));
+    const decision = consoleClaim[2].toLowerCase();
+    const coded = decision === "reject-with-reason";
+    const result = await scoped(id, async db => {
+      // The versioned writer rechecks the queue under lock. Its internal
+      // calls run as the definer, so only their existence is needed here.
+      const { rows: [access] } = await db.query(`
+        SELECT public.has_role(auth.uid(),'admin') AS allowed,
+          (${claimWriteReady}) AND (${claimDecisionStores[decision]}) AS "storageReady",
+          (${claimDecisionReady})
+            AND to_regprocedure('public.qmaps_reviewable_place_claims(uuid)') IS NOT NULL
+            AND ${coded ? "true" : "to_regprocedure('public.qmaps_decide_place_claim(uuid,text,boolean)') IS NOT NULL"} AS available,
+          (${coded ? claimRejectionReady : "false"}) AS reason`);
+      if (!access.allowed) throw new ApiError(403, "Accès administrateur requis");
       const data = await body(req);
-      if (data.confirmed !== true)
-        throw new ApiError(400, "Confirmation de la vérification requise");
-      const decision = consoleClaim[2].toLowerCase();
       // Older APIs must refuse the explicit operation rather than turning a
       // coded rejection into an irreversible legacy rejection without a code.
-      if (decision === "reject-with-reason") {
+      if (coded) {
         if (!hasExactAccount(url.searchParams, id))
           throw new ApiError(400, "Compte de gestion invalide");
         if (!Object.hasOwn(data, "rejectionCode")) throw new ApiError(400, "Motif de refus requis");
-        const { rows: [capability] } = await db.query(`SELECT (${claimRejectionReady}) AS available`);
-        if (!capability.available) throw new ApiError(404, "Motif de refus indisponible");
-        return decideClaim(db, consoleClaim[1], "reject", data.rejectionCode);
-      }
-      if (decision === "reject" && Object.hasOwn(data, "rejectionCode"))
+        if (access.storageReady && !access.reason) throw new ApiError(404, "Motif de refus indisponible");
+      } else if (Object.hasOwn(data, "rejectionCode")) {
         throw new ApiError(400, "Motif de refus inattendu");
-      return decideClaim(db, consoleClaim[1], decision);
-    }));
+      }
+      return decideClaim(db, consoleClaim[1], coded ? "reject" : decision, data.confirmed, {
+        available: access.storageReady && access.available, rejectionCode: data.rejectionCode,
+      });
+    }).catch(decision === "approve"
+      ? onConstraintRollback("public.business_claim_requests", "public.businesses")
+      : onConstraintRollback("public.business_claim_requests"));
+    if (result === null || result === constraintRolledBack) return reply(res, 503, {
+      code: result === null ? "claim_decision_not_attempted" : "claim_decision_rolled_back",
+      error: "Décision indisponible. Vérifiez à nouveau la demande avant de confirmer.",
+    });
+    return reply(res, 200, result);
   }
   if (method === "GET" && path === "/v1/directory") {
     checkExpectedAccount(url.searchParams, id);
@@ -1085,19 +1665,27 @@ async function route(req, res) {
   if (path === "/v1/me/directory-preferences" && method === "GET") {
     requireUser(id);
     checkExpectedAccount(url.searchParams, id);
-    return reply(res, 200, await scoped(id, db => directoryPreferences(db, id)));
+    return reply(res, 200, await scoped(id, db => directoryPreferences(db, id), { readOnly: true }));
   }
   const preferencePlace = new RegExp("^/v1/me/directory-preferences/(" + uuid + ")$", "i").exec(path);
   if (preferencePlace && method === "PUT") {
     requireUser(id);
+    checkExpectedAccount(url.searchParams, id);
     const { action, accountId } = await body(req);
     if (accountId !== id) throw new ApiError(409, "Session modifiée");
-    await scoped(id, db => saveDirectoryPreference(db, id, preferencePlace[1], action));
+    const saved = await scoped(id, db => saveDirectoryPreference(db, id, preferencePlace[1], action))
+      .catch(onConstraintRollback("public.qmaps_directory_preferences"));
+    if (saved === false || saved === constraintRolledBack) return reply(res, 503, {
+      code: saved === false ? "directory_preference_not_attempted" : "directory_preference_rolled_back",
+      error: "Enregistrement indisponible. Réessayez dans quelques instants.",
+    });
     return reply(res, 204);
   }
   const directoryPlace = new RegExp("^/v1/directory/(" + uuid + ")$", "i").exec(path);
-  if (method === "GET" && directoryPlace)
+  if (method === "GET" && directoryPlace) {
+    checkExpectedAccount(url.searchParams, id);
     return reply(res, 200, await scoped(id, db => directoryDetail(db, directoryPlace[1])));
+  }
   if (path === "/v1/me/publication-terms" && ["GET", "PUT"].includes(method)) {
     requireUser(id);
     checkExpectedAccount(url.searchParams, id);
@@ -1165,9 +1753,10 @@ async function route(req, res) {
   const ownerReply = ownerReplyRoute.exec(path);
   if (ownerReply && method === "PUT") checkExpectedAccount(url.searchParams, requireUser(id));
   const keyedPlaceCreation = path === "/v1/me/place-creations" && method === "POST";
-  if (keyedPlaceCreation) checkExpectedAccount(url.searchParams, requireUser(id));
+  const legacyPlaceCreation = path === "/v1/places" && method === "POST";
+  if (keyedPlaceCreation || legacyPlaceCreation) checkExpectedAccount(url.searchParams, requireUser(id));
   const publishing =
-    keyedPlaceCreation || (path === "/v1/places" && method === "POST") ||
+    keyedPlaceCreation || legacyPlaceCreation ||
     (method === "PUT" &&
       path.startsWith("/v1/places/") &&
       path.endsWith("/reply")) ||
@@ -1355,8 +1944,9 @@ async function route(req, res) {
         (${ownerTransferReady}) AS owner_transfers_available,
         ((${ownerTransferReady}) AND (${ownerTransferPagingReady})) AS owner_transfer_paging_available,
         ((${ownerTransferReady}) AND (${ownerTransferInitiationReady})) AS owner_transfer_create_available,
-        (${claimRejectionReady}) AS claim_rejection_reason_available,
-        (${claimDecisionHistoryReady}) AS claim_decision_history_available,
+        (${claimWriteReady}) AND (${claimDecisionStores["reject-with-reason"]})
+          AND (${claimRejectionReady}) AS claim_rejection_reason_available,
+        (${claimReviewHistoryStore}) AND (${claimDecisionHistoryReady}) AS claim_decision_history_available,
         true AS photo_report_paging_available,
         (${listingReportReceiptReady}) AS listing_report_receipt_available`,
     );
@@ -1370,7 +1960,8 @@ async function route(req, res) {
   if (path === "/v1/me" && method === "GET") {
     requireUser(id);
     const result = await pool.query(
-      `SELECT handle, (${ownReviewHistoryReady}) AS own_review_history_available,
+      `SELECT handle, (${ownClaimHistoryReady}) AS claim_history_available,
+        (${ownReviewHistoryReady}) AS own_review_history_available,
         (${messagingReady}) AS messaging_available,
         (${businessMailReady}) AS business_mail_available,
         (${projectRequestsReady}) AS project_requests_available
@@ -1385,7 +1976,7 @@ async function route(req, res) {
       handle: first(result).handle,
       roles: roles.rows.map((r) => r.role),
       place_creation_request_available: true,
-      claim_history_available: true,
+      claim_history_available: first(result).claim_history_available,
       own_review_read_available: true,
       own_review_history_available: first(result).own_review_history_available,
       messaging_available: first(result).messaging_available,
@@ -1411,7 +2002,7 @@ async function route(req, res) {
     const viewer = id;
     const data = await body(req);
     const key = creationRequestId(data.requestId);
-    const fields = [field(data, "name", 100), field(data, "city", 100), field(data, "address", 250)];
+    const fields = placeCreationFields(data);
     return reply(res, 201, await createPlaceWithReceipt(pool, viewer, key, fields));
   }
   const placeCreationReceipt = new RegExp("^/v1/me/place-creations/(" + uuid + ")$", "i").exec(path);
@@ -1421,12 +2012,8 @@ async function route(req, res) {
     const key = creationRequestId(placeCreationReceipt[1]);
     return reply(res, 200, await readPlaceCreation(pool, viewer, key));
   }
-  if (path === "/v1/places" && method === "POST") {
-    requireUser(id);
-    const obj = await body(req),
-      name = field(obj, "name", 100),
-      city = field(obj, "city", 100),
-      address = field(obj, "address", 250);
+  if (legacyPlaceCreation) {
+    const [name, city, address] = placeCreationFields(await body(req));
     const result = await scoped(id, async (db) => {
       await db.query("SELECT pg_advisory_xact_lock(hashtext($1))", [id]);
       const owned = await db.query(
@@ -1449,9 +2036,12 @@ async function route(req, res) {
       res,
       200,
       (
-        await scoped(id, (db) =>
-          db.query(
+        await scoped(id, async db => {
+          if (!await canReadManagement(db, ["city", "status"]))
+            throw new ApiError(503, "Lecture de vos commerces temporairement indisponible.");
+          return db.query(
             `SELECT id,name,city,true AS waitlist_queue_available,
+                (${ownedClaimVisible}) IS TRUE AS claim_history_visible,
                 is_active IS TRUE AS waitlist_settings_available,
                 CASE WHEN is_active IS FALSE THEN false WHEN is_active AND (${ownerReviewsReady}) THEN true END
                   AS owner_review_paging_available,
@@ -1469,8 +2059,8 @@ async function route(req, res) {
                   AND (${ownerMenuReady})) AS owner_menu_availability_available
               FROM public.businesses b WHERE owner_user_id=$1 ORDER BY name`,
             [id],
-          ),
-        )
+          );
+        }, { readOnly: true })
       ).rows,
     );
   }
@@ -1502,54 +2092,57 @@ async function route(req, res) {
   }
   const profileRoute = new RegExp("^/v1/places/(" + uuid + ")/profile$", "i").exec(path);
   if (profileRoute && (method === "GET" || method === "PUT")) {
+    res.setHeader("Cache-Control", "private, no-store");
     const viewer = requireUser(id);
     checkExpectedAccount(url.searchParams, viewer);
     if (method === "GET") {
-      const result = await scoped(viewer, (db) => db.query(
-        "SELECT id,name,description FROM public.businesses WHERE id=$1 AND owner_user_id=$2",
-        [profileRoute[1], viewer],
-      ));
+      const result = await readOwnedFields(viewer, profileRoute[1],
+        ["name", "description"], "Lecture du profil temporairement indisponible.",
+        "SELECT id,name,description FROM public.businesses WHERE id=$1 AND owner_user_id=$2");
       return reply(res, 200, first(result));
     }
     // Allow both the new values and the expected revision at their limits.
     // A JSON-escaped supplementary code point can take 12 bytes.
-    const data = await body(req, 64 * 1024, { strictUtf8: true });
-    const profileText = value => typeof value === "string" && value.isWellFormed() && !value.includes("\0");
+    const data = await body(req, 64 * 1024);
     if (Object.keys(data).some((key) => !["name", "description", "expected"].includes(key))) {
       throw new ApiError(400, "Profil du commerce invalide");
     }
     const { expected } = data;
     if (expected !== undefined && (!expected || typeof expected !== "object" || Array.isArray(expected) ||
         Object.keys(expected).some((key) => !["name", "description"].includes(key)) ||
-        !profileText(expected.name) || (expected.description !== null && !profileText(expected.description)))) {
+        !storableText(expected.name) || (expected.description !== null && !storableText(expected.description)))) {
       throw new ApiError(400, "Version de la fiche invalide");
     }
     // Clients that submit the complete snapshot may echo the unedited name.
     // Compare it before trimming and leave the stored value intact under lock.
     const descriptionOnly = expected !== undefined && (!Object.hasOwn(data, "name") || data.name === expected.name);
     const name = descriptionOnly ? null : field(data, "name", 512, codePointLength);
-    if (name !== null && (!profileText(name) || /\p{Cc}/u.test(name))) {
+    if (name !== null && (!storableText(name) || /\p{Cc}/u.test(name))) {
       throw new ApiError(400, "Profil du commerce invalide");
     }
-    let statement = "SELECT * FROM public.qmaps_edit_owned_place_profile($1,$2,$3)";
-    if (expected !== undefined) {
-      statement = descriptionOnly ?
-        "SELECT * FROM public.qmaps_edit_owned_place_description_guarded($1,$2,$3,$4)" :
-        "SELECT * FROM public.qmaps_edit_owned_place_profile_guarded($1,$2,$3,$4,$5)";
-    }
+    const legacy = "public.qmaps_edit_owned_place_profile(uuid,text,text)";
+    const [signature, statement] = expected === undefined
+      ? [legacy, "SELECT * FROM public.qmaps_edit_owned_place_profile($1,$2,$3)"]
+      : descriptionOnly
+        ? ["public.qmaps_edit_owned_place_description_guarded(uuid,text,text,text)",
+          "SELECT * FROM public.qmaps_edit_owned_place_description_guarded($1,$2,$3,$4)"]
+        : ["public.qmaps_edit_owned_place_profile_guarded(uuid,text,text,text,text)",
+          "SELECT * FROM public.qmaps_edit_owned_place_profile_guarded($1,$2,$3,$4,$5)"];
     // The guarded function checks the revision and ownership before it can
     // preserve a verbatim legacy value (including NULL or overlong text).
     const keepDescription = expected !== undefined && data.description === expected.description;
     const description = keepDescription ? data.description :
       typeof data.description === "string" ? data.description.trim() : null;
-    if (!keepDescription && (!profileText(description) || codePointLength(description) > 2000)) {
+    if (!keepDescription && (!storableText(description) || codePointLength(description) > 2000)) {
       throw new ApiError(400, "Profil du commerce invalide");
     }
     const values = descriptionOnly ? [profileRoute[1], description] : [profileRoute[1], name, description];
     if (expected !== undefined) values.push(expected.name, expected.description);
     try {
-      const result = await scoped(viewer, (db) => db.query(statement, values));
-      return reply(res, 200, first(result));
+      // Only a combined edit delegates to the legacy function under its definer.
+      const combined = expected !== undefined && !descriptionOnly && description !== expected.description;
+      return await saveOwnedFields(res, viewer, "profile_update_not_attempted",
+        signature, statement, values, combined ? legacy : null);
     } catch (error) {
       if (error?.code === "P4090") throw new ApiError(409, "La fiche a changé depuis sa lecture");
       throw error;
@@ -1560,33 +2153,30 @@ async function route(req, res) {
   // écriture de section complète avec version attendue et reçu exact.
   const contactRoute = new RegExp("^/v1/places/(" + uuid + ")/contact$", "i").exec(path);
   if (contactRoute && (method === "GET" || method === "PUT")) {
+    res.setHeader("Cache-Control", "private, no-store");
     const viewer = requireUser(id);
     checkExpectedAccount(url.searchParams, viewer);
     if (method === "GET") {
-      const result = await scoped(viewer, (db) => db.query(
-        "SELECT id,phone,website FROM public.businesses WHERE id=$1 AND owner_user_id=$2",
-        [contactRoute[1], viewer],
-      ));
+      const result = await readOwnedFields(viewer, contactRoute[1],
+        ["phone", "website"], "Lecture des coordonnées temporairement indisponible.",
+        "SELECT id,phone,website FROM public.businesses WHERE id=$1 AND owner_user_id=$2");
       return reply(res, 200, first(result));
     }
     // Classic could percent-encode a 2,048-unit website after validating its
     // input length. Each UTF-16 unit can expand to nine bytes. Allow both
     // copies of that legacy URL in the revision envelope, plus the phone fields.
-    const data = await body(req, 48 * 1024, { strictUtf8: true });
+    const data = await body(req, 48 * 1024);
     const invalidContact = () => { throw new ApiError(400, "Coordonnées du commerce invalides"); };
-    // Keep the values compared by PostgreSQL identical to the decoded text.
-    const contactText = (value) => value === null ||
-      (typeof value === "string" && value.isWellFormed() && !value.includes("\0"));
     if (Object.keys(data).some((key) => !["phone", "website", "expected"].includes(key)) ||
         !Object.hasOwn(data, "phone") || !Object.hasOwn(data, "website")) invalidContact();
     const { expected } = data;
     if (!expected || typeof expected !== "object" || Array.isArray(expected) ||
         !Object.hasOwn(expected, "phone") || !Object.hasOwn(expected, "website") ||
         Object.keys(expected).some((key) => !["phone", "website"].includes(key)) ||
-        ![expected.phone, expected.website].every(contactText)) {
+        ![expected.phone, expected.website].every(nullablePlaceText)) {
       throw new ApiError(400, "Version de la fiche invalide");
     }
-    if (!contactText(data.phone) || !contactText(data.website)) invalidContact();
+    if (!nullablePlaceText(data.phone) || !nullablePlaceText(data.website)) invalidContact();
     // The guarded function preserves a verbatim legacy value the client
     // resubmits unchanged (including NULL or text outside current limits).
     const keepPhone = data.phone === expected.phone;
@@ -1603,11 +2193,11 @@ async function route(req, res) {
       if (typeof data.website === "string" && data.website.trim() && website === null) invalidContact();
     }
     try {
-      const result = await scoped(viewer, (db) => db.query(
+      return await saveOwnedFields(res, viewer, "contact_update_not_attempted",
+        "public.qmaps_edit_owned_place_contact_guarded(uuid,text,text,text,text)",
         "SELECT * FROM public.qmaps_edit_owned_place_contact_guarded($1,$2,$3,$4,$5)",
         [contactRoute[1], phone, website, expected.phone, expected.website],
-      ));
-      return reply(res, 200, first(result));
+      );
     } catch (error) {
       if (error?.code === "P4090") throw new ApiError(409, "La fiche a changé depuis sa lecture");
       if (error?.code === "23514") invalidContact();
@@ -1618,16 +2208,18 @@ async function route(req, res) {
   // (décidé par le serveur à partir de l'état enregistré) retire le repère.
   const addressRoute = new RegExp("^/v1/places/(" + uuid + ")/address$", "i").exec(path);
   if (addressRoute && (method === "GET" || method === "PUT")) {
+    res.setHeader("Cache-Control", "private, no-store");
     const viewer = requireUser(id);
     checkExpectedAccount(url.searchParams, viewer);
     if (method === "GET") {
-      const result = await scoped(viewer, (db) => db.query(
-        "SELECT id,address,city,region,postal_code,latitude,longitude FROM public.businesses WHERE id=$1 AND owner_user_id=$2",
-        [addressRoute[1], viewer],
-      ));
+      const result = await readOwnedFields(viewer, addressRoute[1],
+        ["address", "city", "region", "postal_code", "latitude", "longitude"], "Lecture de l’adresse temporairement indisponible.",
+        "SELECT id,address,city,region,postal_code,latitude,longitude FROM public.businesses WHERE id=$1 AND owner_user_id=$2");
       return reply(res, 200, first(result));
     }
-    const data = await body(req, 8192);
+    // The edit and its expected snapshot each carry up to 520 code points.
+    // An escaped supplementary character occupies 12 bytes in JSON.
+    const data = await body(req, 16 * 1024);
     const invalidAddress = () => { throw new ApiError(400, "Adresse du commerce invalide"); };
     const addressFields = ["address", "city", "region", "postal_code"];
     if (Object.keys(data).some((key) => ![...addressFields, "expected"].includes(key)) ||
@@ -1636,8 +2228,7 @@ async function route(req, res) {
     if (!expected || typeof expected !== "object" || Array.isArray(expected) ||
         !addressFields.every((key) => Object.hasOwn(expected, key)) ||
         Object.keys(expected).some((key) => !addressFields.includes(key)) ||
-        !addressFields.every((key) =>
-          expected[key] === null || (typeof expected[key] === "string" && !expected[key].includes("\0")))) {
+        !addressFields.every((key) => nullablePlaceText(expected[key]))) {
       throw new ApiError(400, "Version de la fiche invalide");
     }
     // A field left exactly as read resubmits the stored value verbatim (no
@@ -1647,7 +2238,7 @@ async function route(req, res) {
     const resolve = (key, { required, max }) => {
       if (data[key] === expected[key]) return expected[key];
       let value = data[key];
-      if (value !== null && typeof value !== "string") invalidAddress();
+      if (!nullablePlaceText(value)) invalidAddress();
       value = typeof value === "string" ? value.trim() : null;
       if (value === "") value = required ? invalidAddress() : null;
       if (value !== null && codePointLength(value) > max) invalidAddress();
@@ -1658,12 +2249,12 @@ async function route(req, res) {
     const region = resolve("region", { required: false, max: 80 });
     const postal = resolve("postal_code", { required: false, max: 20 });
     try {
-      const result = await scoped(viewer, (db) => db.query(
+      return await saveOwnedFields(res, viewer, "address_update_not_attempted",
+        "public.qmaps_edit_owned_place_address_guarded(uuid,text,text,text,text,text,text,text,text)",
         "SELECT * FROM public.qmaps_edit_owned_place_address_guarded($1,$2,$3,$4,$5,$6,$7,$8,$9)",
         [addressRoute[1], address, city, region, postal,
           expected.address, expected.city, expected.region, expected.postal_code],
-      ));
-      return reply(res, 200, first(result));
+      );
     } catch (error) {
       if (error?.code === "P4090") throw new ApiError(409, "La fiche a changé depuis sa lecture");
       if (error?.code === "23514") invalidAddress();
@@ -1678,7 +2269,8 @@ async function route(req, res) {
     const viewer = requireUser(id);
     checkExpectedAccount(url.searchParams, viewer);
     if (method === "GET") {
-      const result = await scoped(viewer, (db) => db.query(`
+      // Reading the mappings also evaluates the category visibility policy on businesses.is_active.
+      const result = await readOwnedFields(viewer, categoriesRoute[1], ["is_active"], "Lecture des catégories temporairement indisponible.", `
         SELECT ARRAY(
           SELECT bc.category_id FROM public.business_categories bc
           WHERE bc.business_id=b.id ORDER BY bc.category_id
@@ -1694,7 +2286,10 @@ async function route(req, res) {
           WHERE bc.business_id=b.id AND c.is_active IS NOT TRUE
         ),'[]'::jsonb) AS inactive_assigned
         FROM public.businesses b WHERE b.id=$1 AND b.owner_user_id=$2
-      `, [categoriesRoute[1], viewer]), { readOnly: true });
+      `, {
+        business_categories: ["business_id", "category_id"],
+        categories: ["id", "slug", "name", "icon", "is_active", "sort_order"],
+      });
       if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
       return reply(res, 200, { id: categoriesRoute[1], ...first(result) });
     }
@@ -1705,23 +2300,22 @@ async function route(req, res) {
     if (Object.keys(data).some((key) => !["category_ids", "expected"].includes(key)) ||
         !isUuidList(data.category_ids) || !isUuidList(data.expected)) invalidCategories();
     try {
-      const result = await scoped(viewer, async (db) => {
-        const written = await db.query(
-          "SELECT * FROM public.qmaps_set_owned_place_categories_guarded($1,$2,$3)",
-          [categoriesRoute[1], data.category_ids, data.expected]);
-        if (written.rowCount) return written.rows.map((r) => r.category_id);
-        // The same empty set can mean an actual clear or loss of ownership
-        // while waiting for the lock. Confirm the empty result after the
-        // guarded call, which keeps the listing locked on success.
-        const { rows: [listing] } = await db.query(
-          `SELECT NOT EXISTS (SELECT 1 FROM public.business_categories bc WHERE bc.business_id=b.id) AS empty
-           FROM public.businesses b WHERE b.id=$1 AND b.owner_user_id=$2`, [categoriesRoute[1], viewer]);
-        if (!listing) return null;
-        if (!listing.empty || data.category_ids.length) throw new ApiError(409, "La fiche a changé depuis sa lecture");
-        return [];
-      });
-      if (!result) throw new ApiError(404, "Fiche introuvable");
-      return reply(res, 200, { id: categoriesRoute[1], category_ids: result });
+      return await writeOwnedSection(res, viewer, "categories_update_not_attempted",
+        "public.qmaps_set_owned_place_categories_guarded(uuid,uuid[],uuid[])", async db => {
+          const written = await db.query(
+            "SELECT * FROM public.qmaps_set_owned_place_categories_guarded($1,$2,$3)",
+            [categoriesRoute[1], data.category_ids, data.expected]);
+          if (written.rowCount) return { id: categoriesRoute[1], category_ids: written.rows.map(r => r.category_id) };
+          // The same empty set can mean an actual clear or loss of ownership
+          // while waiting for the lock. Confirm the empty result after the
+          // guarded call, which keeps the listing locked on success.
+          const { rows: [listing] } = await db.query(
+            `SELECT NOT EXISTS (SELECT 1 FROM public.business_categories bc WHERE bc.business_id=b.id) AS empty
+             FROM public.businesses b WHERE b.id=$1 AND b.owner_user_id=$2`, [categoriesRoute[1], viewer]);
+          if (!listing) throw new ApiError(404, "Fiche introuvable");
+          if (!listing.empty || data.category_ids.length) throw new ApiError(409, "La fiche a changé depuis sa lecture");
+          return { id: categoriesRoute[1], category_ids: [] };
+        }, { receipt: { columns: ["is_active"], related: { business_categories: ["business_id"] } } });
     } catch (error) {
       if (error instanceof ApiError) throw error;
       if (error?.code === "P4090") throw new ApiError(409, "La fiche a changé depuis sa lecture");
@@ -1733,13 +2327,13 @@ async function route(req, res) {
   // son résumé texte, calculé côté serveur pour rester en phase avec l'affichage.
   const hoursRoute = new RegExp("^/v1/places/(" + uuid + ")/hours$", "i").exec(path);
   if (hoursRoute && (method === "GET" || method === "PUT")) {
+    res.setHeader("Cache-Control", "private, no-store");
     const viewer = requireUser(id);
     checkExpectedAccount(url.searchParams, viewer);
     if (method === "GET") {
-      const result = await scoped(viewer, (db) => db.query(
-        "SELECT id,hours_json,hours FROM public.businesses WHERE id=$1 AND owner_user_id=$2",
-        [hoursRoute[1], viewer],
-      ), { readOnly: true });
+      const result = await readOwnedFields(viewer, hoursRoute[1],
+        ["hours_json", "hours"], "Lecture des horaires temporairement indisponible.",
+        "SELECT id,hours_json,hours FROM public.businesses WHERE id=$1 AND owner_user_id=$2");
       return reply(res, 200, first(result));
     }
     const data = await body(req, weeklyHoursBodyLimit);
@@ -1749,15 +2343,18 @@ async function route(req, res) {
     // The canonical week also validates every active block and the ≤2-blocks rule.
     const week = canonicalWeeklyHours(data.hours_json, data.expected);
     if (!week) invalidHours();
+    const expected = jsonbRevision(data.expected, invalidHours);
     const summary = summarizeWeeklyHours(week);
     try {
-      const result = await scoped(viewer, (db) => db.query(
-        "SELECT * FROM public.qmaps_set_owned_place_hours_guarded($1,$2,$3,$4)",
-        [hoursRoute[1], JSON.stringify(week), summary,
-          data.expected === null ? null : JSON.stringify(data.expected)],
-      ));
-      if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
-      return reply(res, 200, first(result));
+      return await writeOwnedSection(res, viewer, "hours_update_not_attempted",
+        "public.qmaps_set_owned_place_hours_guarded(uuid,jsonb,text,jsonb)", async db => {
+          const result = await db.query(
+            "SELECT * FROM public.qmaps_set_owned_place_hours_guarded($1,$2,$3,$4)",
+            [hoursRoute[1], JSON.stringify(week), summary, expected],
+          );
+          if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
+          return first(result);
+        });
     } catch (error) {
       if (error instanceof ApiError) throw error;
       if (error?.code === "P4090") throw new ApiError(409, "La fiche a changé depuis sa lecture");
@@ -1768,13 +2365,13 @@ async function route(req, res) {
   // Québec civil day; overnight ranges remain valid just like weekly hours.
   const specialHoursRoute = new RegExp("^/v1/places/(" + uuid + ")/special-hours$", "i").exec(path);
   if (specialHoursRoute && (method === "GET" || method === "PUT")) {
+    res.setHeader("Cache-Control", "private, no-store");
     const viewer = requireUser(id);
     checkExpectedAccount(url.searchParams, viewer);
     if (method === "GET") {
-      const result = await scoped(viewer, (db) => db.query(
-        "SELECT id,special_hours FROM public.businesses WHERE id=$1 AND owner_user_id=$2",
-        [specialHoursRoute[1], viewer],
-      ), { readOnly: true });
+      const result = await readOwnedFields(viewer, specialHoursRoute[1],
+        ["special_hours"], "Lecture des heures spéciales temporairement indisponible.",
+        "SELECT id,special_hours FROM public.businesses WHERE id=$1 AND owner_user_id=$2");
       return reply(res, 200, first(result));
     }
     const data = await body(req, specialHoursBodyLimit);
@@ -1783,14 +2380,17 @@ async function route(req, res) {
         !Object.hasOwn(data, "special_hours") || !Object.hasOwn(data, "expected")) invalidSpecialHours();
     const special = canonicalSpecialHours(data.special_hours);
     if (special === undefined) invalidSpecialHours();
+    const expected = jsonbRevision(data.expected, invalidSpecialHours);
     try {
-      const result = await scoped(viewer, (db) => db.query(
-        "SELECT * FROM public.qmaps_set_owned_place_special_hours_guarded($1,$2,$3)",
-        [specialHoursRoute[1], special === null ? null : JSON.stringify(special),
-          data.expected === null ? null : JSON.stringify(data.expected)],
-      ));
-      if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
-      return reply(res, 200, first(result));
+      return await writeOwnedSection(res, viewer, "special_hours_update_not_attempted",
+        "public.qmaps_set_owned_place_special_hours_guarded(uuid,jsonb,jsonb)", async db => {
+          const result = await db.query(
+            "SELECT * FROM public.qmaps_set_owned_place_special_hours_guarded($1,$2,$3)",
+            [specialHoursRoute[1], special === null ? null : JSON.stringify(special), expected],
+          );
+          if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
+          return first(result);
+        });
     } catch (error) {
       if (error instanceof ApiError) throw error;
       if (error?.code === "P4090") throw new ApiError(409, "La fiche a changé depuis sa lecture");
@@ -1801,13 +2401,13 @@ async function route(req, res) {
   // guarded pair (founding year + story) with an exact optimistic revision.
   const historyRoute = new RegExp("^/v1/places/(" + uuid + ")/history$", "i").exec(path);
   if (historyRoute && (method === "GET" || method === "PUT")) {
+    res.setHeader("Cache-Control", "private, no-store");
     const viewer = requireUser(id);
     checkExpectedAccount(url.searchParams, viewer);
     if (method === "GET") {
-      const result = await scoped(viewer, (db) => db.query(
-        "SELECT id,founding_year,business_history FROM public.businesses WHERE id=$1 AND owner_user_id=$2",
-        [historyRoute[1], viewer],
-      ), { readOnly: true });
+      const result = await readOwnedFields(viewer, historyRoute[1],
+        ["founding_year", "business_history"], "Lecture de l’histoire temporairement indisponible.",
+        "SELECT id,founding_year,business_history FROM public.businesses WHERE id=$1 AND owner_user_id=$2");
       if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
       return reply(res, 200, first(result));
     }
@@ -1826,21 +2426,22 @@ async function route(req, res) {
     const history = next.business_history !== expected.business_history && typeof next.business_history === "string" && next.business_history.trim() === ""
       ? null : next.business_history;
     try {
-      const result = await scoped(viewer, async (db) => {
-        const saved = await db.query(
-          "SELECT * FROM public.qmaps_set_owned_place_history_guarded($1::uuid,$2::integer,$3::text,$4::integer,$5::text)",
-          [historyRoute[1], next.founding_year, history, expected.founding_year, expected.business_history],
-        );
-        if (!saved.rowCount) return saved;
-        // Return a fresh row projection from the table rather than relying on
-        // the function's RETURN QUERY column labels across pg driver versions.
-        return db.query(
-          "SELECT id,founding_year,business_history FROM public.businesses WHERE id=$1 AND owner_user_id=$2",
-          [historyRoute[1], viewer],
-        );
-      });
-      if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
-      return reply(res, 200, first(result));
+      return await writeOwnedSection(res, viewer, "history_update_not_attempted",
+        "public.qmaps_set_owned_place_history_guarded(uuid,integer,text,integer,text)", async db => {
+          const saved = await db.query(
+            "SELECT * FROM public.qmaps_set_owned_place_history_guarded($1::uuid,$2::integer,$3::text,$4::integer,$5::text)",
+            [historyRoute[1], next.founding_year, history, expected.founding_year, expected.business_history],
+          );
+          if (!saved.rowCount) throw new ApiError(404, "Fiche introuvable");
+          // Return a fresh row projection from the table rather than relying on
+          // the function's RETURN QUERY column labels across pg driver versions.
+          const result = await db.query(
+            "SELECT id,founding_year,business_history FROM public.businesses WHERE id=$1 AND owner_user_id=$2",
+            [historyRoute[1], viewer],
+          );
+          if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
+          return first(result);
+        }, { receipt: { columns: ["founding_year", "business_history"] } });
     } catch (error) {
       if (error instanceof ApiError) throw error;
       if (error?.code === "P4090") throw new ApiError(409, "La fiche a changé depuis sa lecture");
@@ -1851,6 +2452,7 @@ async function route(req, res) {
   // multi et préserve toute autre clé d'attributes (dont la provenance).
   const amenitiesRoute = new RegExp("^/v1/places/(" + uuid + ")/amenities$", "i").exec(path);
   if (amenitiesRoute && (method === "GET" || method === "PUT")) {
+    res.setHeader("Cache-Control", "private, no-store");
     const viewer = requireUser(id);
     checkExpectedAccount(url.searchParams, viewer);
     const projectRow = (row) => ({
@@ -1860,10 +2462,9 @@ async function route(req, res) {
       expected: { ...rawAmenityProjection(row.attributes), legacyAmenities: row.amenities },
     });
     if (method === "GET") {
-      const result = await scoped(viewer, (db) => db.query(
-        "SELECT id,attributes,amenities FROM public.businesses WHERE id=$1 AND owner_user_id=$2",
-        [amenitiesRoute[1], viewer],
-      ), { readOnly: true });
+      const result = await readOwnedFields(viewer, amenitiesRoute[1],
+        ["attributes", "amenities"], "Lecture des commodités temporairement indisponible.",
+        "SELECT id,attributes,amenities FROM public.businesses WHERE id=$1 AND owner_user_id=$2");
       if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
       return reply(res, 200, projectRow(first(result)));
     }
@@ -1874,16 +2475,20 @@ async function route(req, res) {
     const sanitized = sanitizeAttributes(data.attributes);
     const expected = parseAmenityRevision(data.expected);
     if (!sanitized || !expected) invalidAmenities();
+    const expectedJson = jsonbRevision(expected.structured, invalidAmenities);
     const amenityJson = JSON.stringify(retainUneditableAmenityValues(sanitized, expected.structured));
     const legacy = toLegacyAmenities(sanitized);
     try {
-      const result = await scoped(viewer, (db) => db.query(
-        "SELECT * FROM public.qmaps_set_owned_place_amenities_guarded($1,$2,$3,$4,$5,$6)",
-        [amenitiesRoute[1], amenityJson, legacy, JSON.stringify(expected.structured),
-          expected.legacy === undefined ? null : JSON.stringify(expected.legacy), editableLegacyAmenities],
-      ));
-      if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
-      return reply(res, 200, projectRow(first(result)));
+      return await writeOwnedSection(res, viewer, "amenities_update_not_attempted",
+        "public.qmaps_set_owned_place_amenities_guarded(uuid,jsonb,text[],jsonb,jsonb,text[])", async db => {
+          const result = await db.query(
+            "SELECT * FROM public.qmaps_set_owned_place_amenities_guarded($1,$2,$3,$4,$5,$6)",
+            [amenitiesRoute[1], amenityJson, legacy, expectedJson,
+              expected.legacy === undefined ? null : JSON.stringify(expected.legacy), editableLegacyAmenities],
+          );
+          if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
+          return projectRow(first(result));
+        });
     } catch (error) {
       if (error instanceof ApiError) throw error;
       if (error?.code === "P4090") throw new ApiError(409, "La fiche a changé depuis sa lecture");
@@ -1894,13 +2499,13 @@ async function route(req, res) {
   // langues parlées, accessibilité (colonnes text[] dédiées, listes fermées).
   const attributesRoute = new RegExp("^/v1/places/(" + uuid + ")/attributes$", "i").exec(path);
   if (attributesRoute && (method === "GET" || method === "PUT")) {
+    res.setHeader("Cache-Control", "private, no-store");
     const viewer = requireUser(id);
     checkExpectedAccount(url.searchParams, viewer);
     if (method === "GET") {
-      const result = await scoped(viewer, (db) => db.query(
-        "SELECT id,payment_methods,languages,accessibility FROM public.businesses WHERE id=$1 AND owner_user_id=$2",
-        [attributesRoute[1], viewer],
-      ), { readOnly: true });
+      const result = await readOwnedFields(viewer, attributesRoute[1],
+        ["payment_methods", "languages", "accessibility"], "Lecture des attributs temporairement indisponible.",
+        "SELECT id,payment_methods,languages,accessibility FROM public.businesses WHERE id=$1 AND owner_user_id=$2");
       if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
       return reply(res, 200, first(result));
     }
@@ -1927,13 +2532,16 @@ async function route(req, res) {
       expected[key] = snapshot;
     }
     try {
-      const result = await scoped(viewer, (db) => db.query(
-        "SELECT * FROM public.qmaps_set_owned_place_attributes_guarded($1,$2,$3,$4,$5,$6,$7)",
-        [attributesRoute[1], next.payment_methods, next.languages, next.accessibility,
-          expected.payment_methods, expected.languages, expected.accessibility],
-      ));
-      if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
-      return reply(res, 200, first(result));
+      return await writeOwnedSection(res, viewer, "attributes_update_not_attempted",
+        "public.qmaps_set_owned_place_attributes_guarded(uuid,text[],text[],text[],text[],text[],text[])", async db => {
+          const result = await db.query(
+            "SELECT * FROM public.qmaps_set_owned_place_attributes_guarded($1,$2,$3,$4,$5,$6,$7)",
+            [attributesRoute[1], next.payment_methods, next.languages, next.accessibility,
+              expected.payment_methods, expected.languages, expected.accessibility],
+          );
+          if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
+          return first(result);
+        });
     } catch (error) {
       if (error instanceof ApiError) throw error;
       if (error?.code === "P4090") throw new ApiError(409, "La fiche a changé depuis sa lecture");
@@ -2059,16 +2667,20 @@ async function route(req, res) {
   if (ownerReply && method === "PUT") {
     requireUser(id);
     // Up to 2,000 code points, including 12-byte JSON-escaped characters.
-    const message = field(await body(req, 32 * 1024, { strictUtf8: true }), "body", 2000, codePointLength);
+    const data = await body(req, 32 * 1024);
+    // Older servers require a top-level body. A nested reply cannot silently
+    // fall back to an unconditional write during a rolling deployment.
+    const versioned = Object.hasOwn(data, "reply");
+    if (Object.keys(data).length !== 1) throw new ApiError(400, "Réponse invalide");
+    if (versioned) {
+      requireBoundAccount(url.searchParams, id);
+      const version = data.reply?.reviewVersion;
+      if (typeof version !== "string" || !/^[0-9a-f]{64}$/.test(version) || Object.keys(data.reply).length !== 2)
+        throw new ApiError(400, "Version de l’avis invalide");
+    }
+    const message = field(versioned ? data.reply : data, "body", 2000, codePointLength);
     if (!message.isWellFormed() || message.includes("\0")) throw new ApiError(400, "Réponse invalide");
-    const answer = await scoped(id, (db) =>
-      db.query("SELECT public.qmaps_publish_owner_reply($1,$2,$3) AS updated", [
-        ownerReply[1],
-        ownerReply[2],
-        message,
-      ]),
-    );
-    if (!answer.rows[0].updated) throw new ApiError(404, "Avis introuvable");
+    await publishOwnerReply(scoped, id, ownerReply[1], ownerReply[2], message, data.reply?.reviewVersion);
     return reply(res, 204);
   }
   if (ownPhoto) {
@@ -2089,7 +2701,10 @@ async function route(req, res) {
       (method === "POST" && photo[2] === "report"))
   ) {
     checkExpectedAccount(url.searchParams, requireUser(id));
-    await changePhoto(pool, photo[1], id, photo[2] || "delete");
+    const changed = await changePhoto(pool, photo[1], id, photo[2] || "delete");
+    if (changed === false) return reply(res, 503, {
+      code: "gallery_cover_not_attempted", error: "Choix de la couverture temporairement indisponible.",
+    });
     return reply(res, 204);
   }
   if (photo && !photo[2] && method === "GET") {
@@ -2135,20 +2750,36 @@ async function route(req, res) {
     }, { readOnly: true });
     return reply(res, 200, menu);
   }
-  if (id && action)
-    first(
-      await scoped(id, (db) =>
-        db.query(
-          "SELECT id FROM public.businesses WHERE id=$1 AND is_active AND public.qmaps_can_see_publisher(owner_user_id)",
-          [business],
-        ),
-      ),
-    );
+  if (id && action) {
+    const publishingPost = action === "posts" && method === "POST";
+    const savingSettings = action === "guest-settings" && method === "PUT";
+    const signingUp = action === "waitlist" && method === "POST";
+    if (publishingPost || savingSettings || signingUp) checkExpectedAccount(url.searchParams, id);
+    const visible = await scoped(id, async db => {
+      if ((action === "posts" || action === "guest-settings" || signingUp) && !await canReadOwnedFields(db, ["is_active"], {}, "public.qmaps_can_see_publisher(uuid)"))
+        return null;
+      return db.query(
+        "SELECT id FROM public.businesses WHERE id=$1 AND is_active AND public.qmaps_can_see_publisher(owner_user_id)",
+        [business],
+      );
+    });
+    if (visible === null) {
+      if (publishingPost) return postNotAttempted(res);
+      if (savingSettings) return settingsNotAttempted(res);
+      if (signingUp) return signupNotAttempted(res);
+      if (action === "guest-settings") throw new ApiError(503, "Lecture des réglages temporairement indisponible.");
+      throw new ApiError(503, "Lecture des actualités temporairement indisponible.");
+    }
+    first(visible);
+  }
   if (!action && method === "GET") {
+    // Public links omit account. A claim refresh must still match its original viewer.
+    if (url.searchParams.has("account")) requireBoundAccount(url.searchParams, requireUser(id));
     // The canonical link can resolve a listing that is no longer in the
-    // directory. Project contact only when the directory can also show it.
+    // directory. Project contact and the storefront action only for listed places.
     const publicContact = `${directoryListedStatus} AND NOT public.qmaps_is_demo_place(b.id,b.name)`;
     const { directory_import, menu_available, ...place } = await scoped(id, async db => {
+      await requireDirectoryDetail(db);
       const menuColumn = await publicPlaceMenuAvailable(db)
         ? ', (SELECT "menuAvailable" FROM public.qmaps_public_place_menu(b.id,true)) AS menu_available'
         : "";
@@ -2163,7 +2794,7 @@ async function route(req, res) {
           (SELECT json_build_object('title', c.title, 'body', c.body, 'link_url', c.link_url)
             FROM public.business_content c
             WHERE c.business_id=b.id AND c.kind='action' AND c.is_published
-              AND NOT public.qmaps_is_demo_place(b.id,b.name)) AS storefront_action,
+              AND ${publicContact}) AS storefront_action,
           ${directoryCategoryProjection}${menuColumn}
       FROM public.businesses b WHERE b.id=$1 AND b.is_active AND public.qmaps_can_see_publisher(b.owner_user_id)`,
         [business],
@@ -2193,7 +2824,7 @@ async function route(req, res) {
   if (action === "reviews" && method === "PUT") {
     requireUser(id);
     // A 4,000-code-point review can require up to 48,000 bytes in JSON escapes.
-    const data = await body(req, 64 * 1024, { strictUtf8: true });
+    const data = await body(req, 64 * 1024);
     if (!Number.isInteger(data.rating) || data.rating < 1 || data.rating > 5)
       throw new ApiError(400, "Note de 1 à 5 requise");
     const message = field(data, "body", 4000, codePointLength);
@@ -2205,18 +2836,19 @@ async function route(req, res) {
           [business, id],
         ),
       );
-      if (place.own)
-        throw new ApiError(
-          403,
-          "Un propriétaire ne peut pas évaluer son commerce",
-        );
-      return first(
-        await db.query(
+      const ownListing = () => new ApiError(403, "Un propriétaire ne peut pas évaluer son commerce");
+      if (place.own) throw ownListing();
+      try {
+        return first(await db.query(
           `INSERT INTO public.reviews(business_id,user_id,rating,body) VALUES ($1,$2,$3,$4)
-         ON CONFLICT(business_id,user_id) DO UPDATE SET rating=excluded.rating,body=excluded.body RETURNING id`,
+           ON CONFLICT(business_id,user_id) DO UPDATE SET rating=excluded.rating,body=excluded.body RETURNING id`,
           [business, id, data.rating, message],
-        ),
-      );
+        ));
+      } catch (error) {
+        // A claim or transfer can finish between the read and the upsert.
+        if (error.code === "42501" && error.constraint === "qmaps_review_own_listing") throw ownListing();
+        throw error;
+      }
     });
     return reply(res, 200, review);
   }
@@ -2230,32 +2862,26 @@ async function route(req, res) {
     );
     return reply(res, 204);
   }
-  if (action === "posts" && method === "GET")
-    return reply(
-      res,
-      200,
-      (
-        await scoped(null, (db) =>
-          db.query(
-            "SELECT id,title,body,link_url FROM public.business_content WHERE business_id=$1 AND kind='post' AND is_published ORDER BY created_at DESC,id DESC",
-            [business],
-          ),
-        )
-      ).rows,
-    );
-  if (action === "guest-settings" && method === "GET")
-    return reply(
-      res,
-      200,
-      (
-        await scoped(null, (db) =>
-          db.query(
-            "SELECT reservations,waitlist FROM public.guest_services WHERE business_id=$1",
-            [business],
-          ),
-        )
-      ).rows[0] || { reservations: false, waitlist: false },
-    );
+  if (action === "posts" && method === "GET") {
+    const posts = await scoped(null, async db => {
+      if (!await postAvailable(db, "feed")) throw new ApiError(503, "Lecture des actualités temporairement indisponible.");
+      return db.query(
+        "SELECT id,title,body,link_url FROM public.business_content WHERE business_id=$1 AND kind='post' AND is_published ORDER BY created_at DESC,id DESC",
+        [business],
+      );
+    }, { readOnly: true });
+    return reply(res, 200, posts.rows);
+  }
+  if (action === "guest-settings" && method === "GET") {
+    const settings = await scoped(null, async db => {
+      if (!await guestSettingsAvailable(db)) throw new ApiError(503, "Lecture des réglages temporairement indisponible.");
+      const { rows } = await db.query(
+        "SELECT reservations,waitlist FROM public.guest_services WHERE business_id=$1", [business],
+      );
+      return rows[0] ?? { reservations: false, waitlist: false };
+    }, { readOnly: true });
+    return reply(res, 200, settings);
+  }
   requireUser(id);
   if (action === "bookmark" && ["PUT", "DELETE"].includes(method)) {
     checkExpectedAccount(url.searchParams, id);
@@ -2280,9 +2906,8 @@ async function route(req, res) {
     return reply(res, 204);
   }
   if (action === "posts" && method === "POST") {
-    checkExpectedAccount(url.searchParams, id);
-    const obj = await body(req, postContentBodyLimit, { strictUtf8: true });
-    if (![obj.title, obj.body].every(storablePostText))
+    const obj = await body(req, postContentBodyLimit);
+    if (![obj.title, obj.body].every(storableText))
       throw new ApiError(400, "Contenu de publication invalide");
     const values = [business, postField(obj, "title"), postField(obj, "body")];
     const { requestId } = obj;
@@ -2291,17 +2916,27 @@ async function route(req, res) {
       throw new ApiError(400, "Référence de publication invalide");
     }
     const post = await scoped(id, async (db) => {
-      if (requestId === undefined) return first(await db.query(
-        "INSERT INTO public.business_content(business_id,kind,title,body,is_published) VALUES($1,'post',$2,$3,true) RETURNING id,title",
-        values,
-      ));
-      const priorOrNew = [...values, requestId];
-      const inserted = await db.query(
-        `INSERT INTO public.business_content(id,business_id,kind,title,body,is_published)
-         VALUES($4,$1,'post',$2,$3,true) ON CONFLICT (id) DO NOTHING RETURNING id,title`,
-        priorOrNew,
-      );
-      if (inserted.rowCount) return inserted.rows[0];
+      if (!await postAvailable(db, requestId === undefined ? "legacy" : "keyed")) return null;
+      const inserted = requestId === undefined
+        ? await db.query(
+          "INSERT INTO public.business_content(business_id,kind,title,body,is_published) VALUES($1,'post',$2,$3,true) RETURNING id,title",
+          values,
+        )
+        : await db.query(
+          `INSERT INTO public.business_content(id,business_id,kind,title,body,is_published)
+           VALUES($4,$1,'post',$2,$3,true) ON CONFLICT (id) DO NOTHING RETURNING id,title`,
+          [...values, requestId],
+        );
+      if (inserted.rowCount) {
+        // The FK check waits for a transfer's FOR UPDATE lock, but INSERT's
+        // policy saw the previous owner. Read a fresh snapshot while the FK
+        // still holds KEY SHARE. Throwing rolls back the unpublished row.
+        const owner = await db.query(
+          "SELECT id FROM public.businesses WHERE id=$1 AND owner_user_id=$2 AND is_active", [business, id],
+        );
+        if (!owner.rowCount) throw new ApiError(403, "Accès refusé");
+        return inserted.rows[0];
+      }
       // Use a fresh statement in the same transaction: a racing insert may
       // have committed after the INSERT statement's snapshot was taken.
       const existing = await db.query(
@@ -2309,15 +2944,16 @@ async function route(req, res) {
          JOIN public.businesses b ON b.id=c.business_id
          WHERE c.business_id=$1 AND c.title=$2 AND c.body=$3 AND c.id=$4
            AND c.kind='post' AND c.is_published AND b.is_active AND b.owner_user_id=$5`,
-        [...priorOrNew, id],
+        [...values, requestId, id],
       );
       if (!existing.rowCount) throw new ApiError(409, "Référence déjà utilisée pour une autre publication");
       return existing.rows[0];
     });
+    // Only the preflight can say this attempt did not reach INSERT.
+    if (post === null) return postNotAttempted(res);
     return reply(res, 201, post);
   }
   if (action === "guest-settings" && method === "PUT") {
-    checkExpectedAccount(url.searchParams, id);
     const obj = await body(req);
     if (
       typeof obj.waitlist !== "boolean" ||
@@ -2326,23 +2962,35 @@ async function route(req, res) {
       throw new ApiError(400, "Choix des services requis");
     if (obj.waitlist_only !== undefined && typeof obj.waitlist_only !== "boolean")
       throw new ApiError(400, "Choix des services requis");
-    if (obj.waitlist_only === true) {
-      await scoped(id, (db) => db.query(
-        "INSERT INTO public.guest_services(business_id,waitlist) VALUES($1,$2) ON CONFLICT(business_id) DO UPDATE SET waitlist=excluded.waitlist",
-        [business, obj.waitlist],
-      ));
-      return reply(res, 204);
-    }
-    await scoped(id, (db) =>
-      db.query(
-        "INSERT INTO public.guest_services(business_id,waitlist,reservations) VALUES($1,$2,$3) ON CONFLICT(business_id) DO UPDATE SET waitlist=excluded.waitlist,reservations=excluded.reservations",
-        [business, obj.waitlist, obj.reservations],
-      ),
-    );
-    return reply(res, 204);
+    const saved = await scoped(id, async db => {
+      const requireOwner = async () => {
+        const owner = await db.query(
+          "SELECT id FROM public.businesses WHERE id=$1 AND owner_user_id=$2 AND is_active", [business, id],
+        );
+        if (!owner.rowCount) throw new ApiError(403, "Accès refusé");
+      };
+      await requireOwner();
+      const only = obj.waitlist_only === true;
+      if (!await guestSettingsAvailable(db, only ? ["waitlist"] : ["waitlist", "reservations"])) return false;
+      if (only) {
+        await db.query(
+          "INSERT INTO public.guest_services(business_id,waitlist) VALUES($1,$2) ON CONFLICT(business_id) DO UPDATE SET waitlist=excluded.waitlist",
+          [business, obj.waitlist],
+        );
+      } else {
+        await db.query(
+          "INSERT INTO public.guest_services(business_id,waitlist,reservations) VALUES($1,$2,$3) ON CONFLICT(business_id) DO UPDATE SET waitlist=excluded.waitlist,reservations=excluded.reservations",
+          [business, obj.waitlist, obj.reservations],
+        );
+      }
+      // The upsert may have waited on guest_services during a transfer.
+      // A fresh snapshot here rolls back either form of the stale edit.
+      await requireOwner();
+      return true;
+    });
+    return saved ? reply(res, 204) : settingsNotAttempted(res);
   }
   if (action === "waitlist" && method === "POST") {
-    checkExpectedAccount(url.searchParams, id);
     const obj = await body(req);
     if (
       !Number.isInteger(obj.party_size) ||
@@ -2351,11 +2999,25 @@ async function route(req, res) {
     )
       throw new ApiError(400, "Nombre de personnes invalide");
     const name = field(obj, "name", 80, codePointLength);
+    if (!storableText(name)) throw new ApiError(400, "Nom invalide");
     try {
-      const result = await scoped(id, db => db.query(
-        "INSERT INTO public.guest_requests(business_id,kind,party_size,guest_name) VALUES($1,'waitlist',$2,$3) RETURNING id,status",
-        [business, obj.party_size, name],
-      ));
+      const result = await scoped(id, async db => {
+        if (!await ownWaitlistAvailable(db, "signup")) return null;
+        const inserted = await db.query(
+          "INSERT INTO public.guest_requests(business_id,kind,party_size,guest_name) VALUES($1,'waitlist',$2,$3) RETURNING id,status",
+          [business, obj.party_size, name],
+        );
+        // INSERT can wait behind a settings change or another active request.
+        // Recheck on a fresh statement snapshot and roll back any late arrival.
+        const open = await db.query(
+          `SELECT s.business_id FROM public.guest_services s JOIN public.businesses b ON b.id=s.business_id
+           WHERE s.business_id=$1 AND s.waitlist AND b.is_active AND public.qmaps_can_see_publisher(b.owner_user_id)`,
+          [business],
+        );
+        if (!open.rowCount) throw new ApiError(403, "Accès refusé");
+        return inserted;
+      });
+      if (result === null) return signupNotAttempted(res);
       return reply(res, 201, first(result));
     } catch (error) {
       if (error?.code === "23505" && error.constraint === "guest_one_open_request")
@@ -2406,6 +3068,7 @@ const server = createServer(
         console.error("QMAPS request failed", err.code || err.name);
       if (!res.headersSent)
         reply(res, status, {
+          ...(err instanceof ClaimConflict && { code: err.conflictCode }),
           error:
             err instanceof ApiError
               ? err.message

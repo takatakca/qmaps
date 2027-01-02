@@ -1,4 +1,10 @@
 import { ApiError } from "./accounts.mjs";
+import { directoryListedStatus } from "./directory.mjs";
+
+// Both queries already restrict b to the current owner. Publisher blocks
+// cannot target oneself (004), so no publisher lookup is needed here.
+export const ownedClaimVisible = `b.is_active IS TRUE AND ${directoryListedStatus}
+  AND NOT public.qmaps_is_demo_place(b.id,b.name)`;
 
 const emailPattern = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/u;
 const rejectionCodes = new Set(["relationship_evidence_missing", "contact_unverified", "business_mismatch"]);
@@ -38,10 +44,24 @@ function rejectionDetails(rejectionCode, withdrawn) {
   return rejectionCodes.has(rejectionCode) ? { rejectionCode } : {};
 }
 
-async function claimStatus(result, expected) {
+// Only an explicit refusal from a claim writer identifies the failed operation.
+// Throw inside the transaction so its rollback still precedes the HTTP response.
+export class ClaimConflict extends ApiError {
+  constructor(code, message) {
+    super(409, message);
+    this.conflictCode = code;
+  }
+}
+
+async function claimStatus(result, expected, conflictCode) {
   const { rows: [{ status, rejection_code: rejectionCode, withdrawn }] } = await result;
   if (status === "not_found") throw new ApiError(404, "Fiche ou demande introuvable");
-  if (status === "conflict") throw new ApiError(409, "La demande n’est plus disponible");
+  if (status === "stale" || status === "conflict") {
+    const message = status === "stale" ? "Le dossier a changé. Relisez la demande et confirmez à nouveau."
+      : "La demande n’est plus disponible";
+    if (conflictCode) throw new ClaimConflict(conflictCode, message);
+    throw new ApiError(409, message);
+  }
   if (!expected.includes(status)) throw new Error("Unexpected QMAPS claim status");
   if (status === "superseded") return { status: "rejected", reason: "superseded" };
   if (status === "rejected") return { status, ...rejectionDetails(rejectionCode, withdrawn) };
@@ -57,7 +77,8 @@ export async function readClaim(db, placeId, {
   const result = await db.query(
     `SELECT public.qmaps_place_claim_state($1) AS status,
       ${code} AS rejection_code,
-      EXISTS (SELECT 1 FROM public.businesses WHERE id=$1 AND owner_user_id=auth.uid()) AS management_available` +
+      EXISTS (SELECT 1 FROM public.businesses b WHERE b.id=$1 AND b.owner_user_id=auth.uid()
+        AND ${ownedClaimVisible}) AS management_available` +
     (includeWithdrawal ? `, context."claimId" AS claim_id,context.withdrawn
       FROM (VALUES (true)) snapshot(present)
       LEFT JOIN public.qmaps_applicant_claim_withdrawal_context($1,NULL) context ON true` : ""),
@@ -71,9 +92,9 @@ export async function readClaim(db, placeId, {
 
 export async function submitClaim(db, placeId, input, requestId, { rejectedReplayCapabilities } = {}) {
   if (requestId === undefined) return claimStatus(db.query("SELECT public.qmaps_submit_place_claim($1,$2,$3,$4) AS status",
-    [placeId, ...input]), ["pending"]);
+    [placeId, ...input]), ["pending"], "claim_submission_conflict");
   const receipt = await claimStatus(db.query("SELECT public.qmaps_submit_place_claim_with_receipt($1,$2,$3,$4,$5) AS status",
-    [placeId, ...input, requestId]), ["pending", "approved", "rejected", "superseded"]);
+    [placeId, ...input, requestId]), ["pending", "approved", "rejected", "superseded"], "claim_submission_conflict");
   // The submission holds the listing lock until commit. Read the private
   // details of this exact rejected attempt after the replay verifies its body.
   if (receipt.status === "rejected" && receipt.reason === undefined && rejectedReplayCapabilities) {
@@ -105,19 +126,25 @@ export async function readClaimSubmission(db, placeId, requestId, { includeRejec
   return { ...receipt, requestId };
 }
 
-export async function claimWithdrawal(db, { account, placeId, claimId }, write = false) {
-  const { rows: [{ status }] } = await db.query(write
-    ? "SELECT public.qmaps_withdraw_place_claim($1,$2,true) AS status"
-    : "SELECT public.qmaps_read_place_claim_withdrawal($1,$2) AS status", [placeId, claimId]);
+export async function claimWithdrawal(db, { account, placeId, claimId, requestId }, write = false) {
+  const linked = !write && requestId !== undefined;
+  const query = write ? "SELECT public.qmaps_withdraw_place_claim($1,$2,true) AS status" :
+    linked ? "SELECT public.qmaps_read_place_claim_withdrawal_by_submission($1,$2,$3) AS status" :
+    "SELECT public.qmaps_read_place_claim_withdrawal($1,$2) AS status";
+  const { rows: [{ status }] } = await db.query(query, linked ? [placeId, claimId, requestId] : [placeId, claimId]);
   if (status === null || status === "not_found") throw new ApiError(404, "Demande introuvable");
-  if (status === "conflict") throw new ApiError(409, "La demande n’est plus en attente");
+  if (status === "conflict") {
+    const message = "La demande n’est plus en attente";
+    if (write) throw new ClaimConflict("claim_withdrawal_conflict", message);
+    throw new ApiError(409, message);
+  }
   if (!(write ? ["withdrawn"] : ["pending", "approved", "rejected", "superseded", "withdrawn"]).includes(status))
     throw new Error("Unexpected QMAPS claim withdrawal status");
-  return { account, placeId, claimId, status };
+  return { account, placeId, claimId, status, ...(linked ? { requestId } : {}) };
 }
 
 export async function claimQueue(db) {
-  return (await db.query("SELECT * FROM public.qmaps_pending_place_claims_with_availability()")).rows;
+  return (await db.query("SELECT * FROM public.qmaps_reviewable_place_claims(NULL)")).rows;
 }
 
 export async function recentClaimDecisions(db) {
@@ -137,14 +164,18 @@ export async function readClaimDecision(db, claimId, includeRejectionCode = fals
     ? { ...decision, rejectionCode } : decision;
 }
 
-export function decideClaim(db, claimId, decision, rejectionCode) {
-  if (rejectionCode !== undefined) {
-    if (decision !== "reject" || !rejectionCodes.has(rejectionCode))
-      throw new ApiError(400, "Motif de refus invalide");
-    return claimStatus(db.query(
-      "SELECT * FROM public.qmaps_reject_place_claim_with_code($1,$2)", [claimId, rejectionCode],
-    ), ["rejected"]);
-  }
-  return claimStatus(db.query("SELECT public.qmaps_decide_place_claim($1,$2,true) AS status",
-    [claimId, decision]), ["approved", "rejected"]);
+export function decideClaim(db, claimId, decision, confirmed, { available, rejectionCode }) {
+  // A versioned object also fails closed on a previous API expecting literal true.
+  const version = confirmed?.reviewVersion;
+  if (typeof version !== "string" || !/^[0-9a-f]{64}$/.test(version) || Object.keys(confirmed).length !== 1)
+    throw new ApiError(400, "Actualisez la console et confirmez la version examinée de la demande.");
+  if (rejectionCode !== undefined && (decision !== "reject" || !rejectionCodes.has(rejectionCode)))
+    throw new ApiError(400, "Motif de refus invalide");
+  // Only a refusal before the SQL call proves that no write was attempted.
+  // The route handles confirmed transaction rollbacks separately.
+  if (!available) return null;
+  return claimStatus(db.query(
+    "SELECT * FROM public.qmaps_decide_reviewed_place_claim($1,$2,$3,$4)",
+    [claimId, decision, rejectionCode ?? null, version],
+  ), [decision === "approve" ? "approved" : "rejected"], "claim_decision_conflict");
 }

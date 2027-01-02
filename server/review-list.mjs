@@ -29,7 +29,8 @@ export function readOwnReview(db, place, viewer) {
   // Administrators can see hidden rows via RLS too. The explicit author
   // predicate narrows this endpoint to exactly one account's review.
   return db.query(`
-    SELECT b.id AS "placeId", CASE WHEN r.id IS NOT NULL THEN json_build_object(
+    SELECT b.id AS "placeId", b.owner_user_id=$2::uuid AS "isOwner",
+      CASE WHEN r.id IS NOT NULL THEN json_build_object(
       'id', r.id, 'user_id', r.user_id, 'body', r.body, 'rating', r.rating,
       'status', CASE WHEN r.moderation_status IN ('visible','trusted') THEN 'visible' ELSE r.moderation_status END
     ) END AS review

@@ -31,7 +31,7 @@ beforeEach(() => {
       const reply = await api(path, request.method ?? "GET", body, request.signal ?? undefined);
       return reply === undefined ? new Response(null, { status: 204 }) : Response.json(reply);
     } catch (error) {
-      if (error instanceof QmapsRequestError) return Response.json({ error: error.message }, { status: error.status });
+      if (error instanceof QmapsRequestError) return Response.json({ error: error.message, code: error.code }, { status: error.status });
       throw error;
     }
   });
@@ -65,6 +65,40 @@ async function clickButton(label: string) {
 }
 
 describe("adresse dans Mon commerce", () => {
+  it("conserve la saisie et laisse le propriétaire réessayer si le serveur confirme l’absence d’écriture", async () => {
+    const initial = base;
+    const saved = { ...initial, city: "Laval", latitude: null, longitude: null };
+    const onSave = vi.fn();
+    api.mockResolvedValueOnce(initial)
+      .mockRejectedValueOnce(new QmapsRequestError(503, "Indisponible", "address_update_not_attempted"))
+      .mockResolvedValueOnce(saved);
+    await mount(onSave);
+    await act(async () => type("#owned-address-city", saved.city));
+    await submit();
+    expect(host).toHaveTextContent("Enregistrement indisponible. Votre brouillon est conservé.");
+    expect(host.querySelector("#owned-address-city")).toHaveValue(saved.city);
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT"]);
+    expect(onSave).not.toHaveBeenCalled();
+    await submit();
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT", "PUT"]);
+    expect(api.mock.calls[2][2]).toEqual(api.mock.calls[1][2]);
+    expect(onSave).toHaveBeenCalledExactlyOnceWith(saved);
+  });
+
+  it("relit la fiche si le code de non-envoi concerne une autre section", async () => {
+    const initial = base;
+    const saved = { ...initial, city: "Laval", latitude: null, longitude: null };
+    const onSave = vi.fn();
+    api.mockResolvedValueOnce(initial)
+      .mockRejectedValueOnce(new QmapsRequestError(503, "Indisponible", "contact_update_not_attempted"))
+      .mockResolvedValueOnce(saved);
+    await mount(onSave);
+    await act(async () => type("#owned-address-city", saved.city));
+    await submit();
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT", "GET"]);
+    expect(onSave).toHaveBeenCalledExactlyOnceWith(saved);
+  });
+
   it("permet de reprendre la lecture initiale qui ne répond pas", async () => {
     vi.useFakeTimers();
     api.mockImplementationOnce(() => new Promise(() => {})).mockResolvedValueOnce(base);

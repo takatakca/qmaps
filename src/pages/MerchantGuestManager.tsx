@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import OwnedBusinessPanel from "@/components/merchant/OwnedBusinessPanel";
 import { supabase } from "@/integrations/supabase/client";
+import type { TablesUpdate } from "@/integrations/supabase/types";
 import {
   guestServices,
   guestDescription,
@@ -60,7 +61,7 @@ function GuestDesk({
   const config = useMutation({
     mutationFn: async (field: "reservations" | "waitlist") => {
       const table = supabase.from("guest_services");
-      const values = { [field]: !settings.data?.[field] };
+      const values: TablesUpdate<"guest_services"> = { [field]: !settings.data?.[field] };
       const result = settings.data
         ? await table
             .update(values)

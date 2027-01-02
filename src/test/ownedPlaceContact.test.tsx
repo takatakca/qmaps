@@ -34,7 +34,7 @@ beforeEach(() => {
     try {
       return Response.json(await api(route, request.method ?? "GET", body, request.signal ?? undefined));
     } catch (error) {
-      if (error instanceof QmapsRequestError) return Response.json({ error: error.message }, { status: error.status });
+      if (error instanceof QmapsRequestError) return Response.json({ error: error.message, code: error.code }, { status: error.status });
       throw error;
     }
   });
@@ -64,6 +64,40 @@ async function submitContact() {
 }
 
 describe("coordonnées dans Mon commerce", () => {
+  it("conserve la saisie et laisse le propriétaire réessayer si le serveur confirme l’absence d’écriture", async () => {
+    const initial = { id: place, phone: null, website: null };
+    const saved = { ...initial, phone: "514 555-0123" };
+    const onSave = vi.fn();
+    api.mockResolvedValueOnce(initial)
+      .mockRejectedValueOnce(new QmapsRequestError(503, "Indisponible", "contact_update_not_attempted"))
+      .mockResolvedValueOnce(saved);
+    await mount(onSave);
+    await act(async () => type("#owned-contact-phone", saved.phone));
+    await submitContact();
+    expect(host).toHaveTextContent("Enregistrement indisponible. Votre brouillon est conservé.");
+    expect(host.querySelector("#owned-contact-phone")).toHaveValue(saved.phone);
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT"]);
+    expect(onSave).not.toHaveBeenCalled();
+    await submitContact();
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT", "PUT"]);
+    expect(api.mock.calls[2][2]).toEqual(api.mock.calls[1][2]);
+    expect(onSave).toHaveBeenCalledExactlyOnceWith(saved);
+  });
+
+  it("relit la fiche si le code de non-envoi concerne une autre section", async () => {
+    const initial = { id: place, phone: null, website: null };
+    const saved = { ...initial, phone: "514 555-0123" };
+    const onSave = vi.fn();
+    api.mockResolvedValueOnce(initial)
+      .mockRejectedValueOnce(new QmapsRequestError(503, "Indisponible", "address_update_not_attempted"))
+      .mockResolvedValueOnce(saved);
+    await mount(onSave);
+    await act(async () => type("#owned-contact-phone", saved.phone));
+    await submitContact();
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT", "GET"]);
+    expect(onSave).toHaveBeenCalledExactlyOnceWith(saved);
+  });
+
   it("reprend le même GET après une lecture d’ouverture suspendue", async () => {
     vi.useFakeTimers();
     const initial = { id: place, phone: "514 555-0123", website: null };

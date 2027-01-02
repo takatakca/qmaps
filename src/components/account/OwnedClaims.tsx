@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -52,10 +52,11 @@ type Claim = {
   message: string;
   createdAt: string;
   approvalAvailable?: unknown;
+  reviewVersion?: string;
 };
 type Decision = "approve" | "reject";
 type DecisionAttempt = Pick<Claim, "id" | "placeName"> & {
-  decision: Decision; rejectionCode?: RejectionCode; statusReported?: boolean; sessionRequired?: boolean;
+  decision: Decision; rejectionCode?: RejectionCode; legacyStatusReported?: boolean; sessionRequired?: boolean;
 };
 type DecisionReceipt = {
   id: string;
@@ -65,10 +66,16 @@ type DecisionReceipt = {
   rejectionCode?: unknown;
 };
 
-const ClaimDecisionContext = createContext<[DecisionAttempt[], Dispatch<SetStateAction<DecisionAttempt[]>>] | null>(null);
+function useClaimDecisions() {
+  const [unresolved, setUnresolved] = useState<DecisionAttempt[]>([]);
+  const [decided, setDecided] = useState<ReadonlySet<string>>(() => new Set());
+  return { unresolved, setUnresolved, decided, setDecided };
+}
+
+const ClaimDecisionContext = createContext<ReturnType<typeof useClaimDecisions> | null>(null);
 
 export function OwnedClaimDecisionScope({ children }: { children: ReactNode }) {
-  const decisions = useState<DecisionAttempt[]>([]);
+  const decisions = useClaimDecisions();
   return <ClaimDecisionContext.Provider value={decisions}>{children}</ClaimDecisionContext.Provider>;
 }
 
@@ -97,6 +104,7 @@ function rejectedAttempt(reason: unknown, receivedCode?: unknown): Pick<ClaimDra
       " Votre saisie est conservée." + (code ? ` ${rejectionReasons[code][1]}` : "") };
 }
 const claimSubmissionConflict = "La demande n’est plus disponible";
+const staleClaimDecision = "Le dossier a changé. Relisez la demande et confirmez à nouveau.";
 type ClaimDrafts = {
   records: Record<string, ClaimDraft>;
   withdrawals: Record<string, ClaimWithdrawalAttempt>;
@@ -523,7 +531,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
       if (ambiguous || refusal?.status === 409) {
         // An account/listing-wide pending state can belong to a different tab’s
         // request. Only the explicit claim refusal says this body was not saved.
-        const refused = refusal?.status === 409 && refusal.message === claimSubmissionConflict;
+        const refused = refusal?.isConflict("claim_submission_conflict", claimSubmissionConflict);
         patch({ outcome: refused ? "refused" : "unconfirmed", ...(refused ? { submission: null } : {}) });
         if (refused || !await findSubmission(requestId)) await query.refetch();
       } else {
@@ -636,22 +644,23 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
 function historyReceipt(value: unknown, id: string, expected: "approved" | "rejected") {
   if (!verifiedDecisionReceipt(value, id) || value.status !== expected || !value.decidedByViewer) return null;
   const code = expected === "rejected" ? rejectionCode(value.rejectionCode) : undefined;
-  return { attributionConfirmed: value.attributionConfirmed, rejectionLabel: code ? rejectionReasons[code][0] : undefined };
+  return { attributionConfirmed: value.attributionConfirmed, rejectionCode: code, rejectionLabel: code ? rejectionReasons[code][0] : undefined };
 }
 
 export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable = false, decisionHistoryAvailable = false }: {
   userId: string; onVerifySession: (signal: AbortSignal) => Promise<boolean>; rejectionReasonAvailable?: boolean;
   decisionHistoryAvailable?: boolean;
 }) {
-  const localDecisions = useState<DecisionAttempt[]>([]);
-  const [unresolved, setUnresolved] = useContext(ClaimDecisionContext) ?? localDecisions;
+  const localDecisions = useClaimDecisions();
+  const { unresolved, setUnresolved, decided, setDecided } = useContext(ClaimDecisionContext) ?? localDecisions;
   const [reviewing, setReviewing] = useState<string | null>(null);
   const [decision, setDecision] = useState<Decision>("approve");
   const [selectedReason, setSelectedReason] = useState<RejectionCode | undefined>();
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState<string | { unconfirmedId: string }>("");
+  const [readingHistory, setReadingHistory] = useState<string | null>(null);
   const deciding = useRef<AbortController | null>(null);
   useEffect(() => () => deciding.current?.abort(), []);
   const receiptSession = unresolved.find(attempt => attempt.sessionRequired);
@@ -668,27 +677,57 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
     read: async signal => {
       const rows = await ownedApiWithDeadline<Claim[]>(forAccount("console/claims", userId), signal);
       if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== "string" ||
-          typeof row.placeId !== "string" || typeof row.placeName !== "string" || typeof row.createdAt !== "string")) {
+          typeof row.placeId !== "string" || typeof row.placeName !== "string" || typeof row.createdAt !== "string" ||
+          ("reviewVersion" in row && (typeof row.reviewVersion !== "string" || !/^[0-9a-f]{64}$/.test(row.reviewVersion))))) {
         throw new Error(readFailureMessage);
       }
       return rows;
     },
   });
   const query = access.query;
+  // A stale queue cannot reopen a closed claim. A new request for the
+  // same listing has its own ID and remains available for review.
+  const rows = query.data ?? [];
+  const pending = rows.filter(row => !decided.has(row.id.toLowerCase()));
+  const staleQueue = pending.length !== rows.length;
   const locked = busy || !!access.refusal || query.fetchStatus !== "idle";
   const unconfirmed = "Le serveur n’a pas confirmé cette décision.";
   const isUnresolved = (id: string) => unresolved.some(attempt => attempt.id === id);
   const sendingReview = busy && confirmed ? reviewing : null;
   const needsReason = decision === "reject" && rejectionReasonAvailable;
+  // A legacy queue has no version. Consent still belongs to the exact row
+  // and to the refusal mode that was shown to the reviewer.
+  const reviewedClaim = query.data?.find(row => row.id === reviewing);
+  useLayoutEffect(() => {
+    setConfirmed(false);
+    setSelectedReason(undefined);
+  }, [reviewedClaim, userId, needsReason]);
 
   function examine(id: string) {
-    if (locked || query.isError || isUnresolved(id)) return;
+    if (locked || query.isError || isUnresolved(id) || decided.has(id.toLowerCase())) return;
     setReviewing(id);
     setDecision("approve");
     setSelectedReason(undefined);
     setConfirmed(false);
     setStatus("");
     setError("");
+  }
+
+  // A terminal receipt closes the request, but cannot by itself confirm a local attempt.
+  function rememberDecision(id: string) {
+    const key = id.toLowerCase();
+    setDecided(previous => previous.has(key) ? previous : new Set(previous).add(key));
+  }
+
+  function confirmFromHistory(id: string, status: "approved" | "rejected", code?: string) {
+    rememberDecision(id);
+    // A historical receipt is exact and belongs to this administrator. A
+    // rollback may still hide the reason required to confirm this attempt.
+    const attempt = unresolved.find(item => item.id === id);
+    if (!attempt || status !== decisionStatus(attempt.decision) ||
+        (attempt.rejectionCode && code !== attempt.rejectionCode)) return;
+    replaceAttempt(id, null);
+    setError(current => typeof current !== "string" && current.unconfirmedId === id ? "" : current);
   }
 
   function replaceAttempt(id: string, attempt: DecisionAttempt | null) {
@@ -705,31 +744,48 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
     try {
       const path = `console/claims/${encodeURIComponent(attempt.id)}`;
       const receipt = await ownedApiWithDeadline<unknown>(forAccount(path, userId), signal);
+      if (signal.aborted) return false;
       // A valid pending receipt may have been read before the first write finished.
       if (!verifiedDecisionReceipt(receipt, attempt.id) || receipt.status === "pending") retry = true;
-      else if (receipt.status === decisionStatus(attempt.decision) && receipt.decidedByViewer &&
-          (attempt.decision === "reject" || receipt.attributionConfirmed) &&
-          (attempt.rejectionCode === undefined || rejectionCode(receipt.rejectionCode) === attempt.rejectionCode)) {
-        note = attempt.decision === "approve" ? "Demande approuvée. La fiche a été attribuée." :
-          attempt.rejectionCode ? "Demande refusée. Motif visible par le demandeur." : "Demande refusée.";
+      else {
+        // Another administrator's decision also closes this request.
+        rememberDecision(attempt.id);
+        if (receipt.status === decisionStatus(attempt.decision) && receipt.decidedByViewer) {
+          // A later transfer can change ownership without undoing the approval.
+          if (attempt.decision === "approve") {
+            note = receipt.attributionConfirmed ? "Demande approuvée. La fiche a été attribuée." :
+              "Demande approuvée. L’attribution actuelle n’est pas confirmée par ce reçu.";
+          }
+          // A rollback can hide the stored reason. Keep the exact read available
+          // without reopening the request or retrying the decision.
+          else if (attempt.rejectionCode && receipt.rejectionCode === undefined) retry = true;
+          else if (!attempt.rejectionCode || rejectionCode(receipt.rejectionCode) === attempt.rejectionCode) {
+            note = attempt.rejectionCode ? "Demande refusée. Motif enregistré." : "Demande refusée.";
+          }
+        }
       }
     } catch (failure) {
-      // An older API reports only the status. It cannot confirm who made the decision or current ownership.
-      if (!attempt.rejectionCode && attempt.statusReported && missingRoute(failure)) {
+      // Only a legacy decision can end with the reported status alone. A 404
+      // after a versioned write can be temporary during a rollout.
+      const legacyStatus = attempt.legacyStatusReported && missingRoute(failure);
+      if (legacyStatus) {
+        // The reported status is terminal for this ID, even if the queue
+        // still lists it. Neither authorship nor current ownership is known.
+        rememberDecision(attempt.id);
         note = attempt.decision === "approve"
           ? "Statut retourné : demande approuvée. L’auteur de la décision et l’attribution ne sont pas vérifiés."
           : "Statut retourné : demande refusée. L’auteur de la décision n’est pas vérifié.";
       }
-      // The exact receipt may be temporarily unavailable after a lost POST.
-      // A 404 and a still-pending queue cannot prove the first decision failed.
+      // A failed GET (including rate limiting) says nothing about the POST.
+      // Only the legacy status message above can end this read without a receipt.
       if (isModerationAccessRefusal(failure)) refusal = failure;
-      retry = !!refusal || ambiguousResponse(failure) || (missingRoute(failure) && (!attempt.statusReported || !!attempt.rejectionCode));
+      retry = !legacyStatus;
     }
     if (signal.aborted) return false;
     if (refusal) access.refuse(refusal);
     if (note) setReviewing(current => current === attempt.id ? null : current);
     setStatus(note);
-    setError(note ? "" : unconfirmed);
+    setError(note ? "" : { unconfirmedId: attempt.id });
     replaceAttempt(attempt.id, retry ? { ...attempt, sessionRequired: !!refusal } : null);
     // Refresh the list for triage, never use absence from it to infer a decision.
     // The recovery flow reads the queue after this exact receipt check.
@@ -750,15 +806,15 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
   }
 
   function retryDecision(attempt: DecisionAttempt) {
-    if (deciding.current || locked) return;
+    if (deciding.current || locked || readingHistory === attempt.id) return;
     setStatus("");
-    setError(unconfirmed);
+    setError({ unconfirmedId: attempt.id });
     void runDecision(signal => readDecision(attempt, signal));
   }
 
   function decide(claim: Claim) {
-    const current = query.data?.find(row => row.id === claim.id);
-    if (deciding.current || locked || !confirmed || reviewing !== claim.id || query.isError ||
+    const current = pending.find(row => row.id === claim.id);
+    if (deciding.current || locked || readingHistory === claim.id || !confirmed || reviewing !== claim.id || query.isError ||
         isUnresolved(claim.id) || !current || (decision === "approve" && !allowsApproval(current)) ||
         (needsReason && !selectedReason)) return;
     setError("");
@@ -773,22 +829,42 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
         const operation = attempt.rejectionCode ? "reject-with-reason" : decision;
         const path = `console/claims/${encodeURIComponent(claim.id)}/${operation}`;
         const receipt = await ownedApiWithDeadline<unknown>(forAccount(path, userId), signal, "POST", {
-          confirmed: true, ...(attempt.rejectionCode ? { rejectionCode: attempt.rejectionCode } : {}),
+          // Older APIs require literal true, so a rollback cannot ignore a versioned confirmation.
+          confirmed: current.reviewVersion === undefined ? true : { reviewVersion: current.reviewVersion },
+          ...(attempt.rejectionCode ? { rejectionCode: attempt.rejectionCode } : {}),
         });
         if (signal.aborted) return;
         // A nominal response can also report the status left by another administrator's earlier decision.
         const statusReported = !!receipt && typeof receipt === "object" && "status" in receipt &&
           receipt.status === decisionStatus(decision);
-        const reported = { ...attempt, statusReported };
+        const reported = {
+          ...attempt,
+          legacyStatusReported: statusReported && current.reviewVersion === undefined && !attempt.rejectionCode,
+        };
         replaceAttempt(attempt.id, reported);
-        if (!statusReported) setError(unconfirmed);
+        if (!statusReported) setError({ unconfirmedId: attempt.id });
         setConfirmed(false);
         await readDecision(reported, signal);
       } catch (failure) {
         if (signal.aborted) return;
         setConfirmed(false);
-        if (ambiguousResponse(failure)) {
-          setError(unconfirmed);
+        // A confirmed refusal or rollback requires a fresh review. A
+        // generic 503 may follow a committed decision, so read its receipt.
+        if (failure instanceof QmapsRequestError && failure.status === 503 &&
+            (failure.code === "claim_decision_not_attempted" || failure.code === "claim_decision_rolled_back")) {
+          replaceAttempt(attempt.id, null);
+          setSelectedReason(undefined);
+          setError(failure.message);
+          await query.refetch();
+          return;
+        }
+        // A generic 409 or a different operation’s code cannot retire this
+        // decision. Keep the receipt even if the stale queue still shows it.
+        const uncertainConflict = failure instanceof QmapsRequestError && failure.status === 409 &&
+          !failure.isConflict("claim_decision_conflict", claimSubmissionConflict, staleClaimDecision) &&
+          !isModerationAccessRefusal(failure);
+        if (ambiguousResponse(failure) || uncertainConflict) {
+          setError({ unconfirmedId: attempt.id });
           await readDecision(attempt, signal);
           return;
         }
@@ -798,7 +874,12 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
           setError(attempt.rejectionCode && missingRoute(failure)
             ? "Ce serveur ne confirme pas la disponibilité des motifs de refus. Actualisez la console avant de réessayer."
             : failure.message);
-          if (failure.status === 409) await query.refetch();
+          // A rollout or rollback can change the required confirmation format
+          // between GET and POST. Refresh once, without replaying the decision.
+          if (failure.status === 400 || failure.status === 409) {
+            setSelectedReason(undefined);
+            await query.refetch();
+          }
         }
       }
     });
@@ -813,25 +894,33 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
       Vérifier ma connexion
     </Button>
   </section>;
-  // The web can roll out before the claim routes. Keep the existing console usable.
-  if (missingRoute(query.error)) return null;
+  // The queue and the exact receipt can be deployed independently. Stay
+  // silent on older servers only when there is no decision to follow up.
+  const queueMissing = missingRoute(query.error);
+  if (queueMissing && !unresolved.length && !status && !error && !decisionHistoryAvailable) return null;
   return <section className="space-y-3" aria-labelledby="qmaps-claims-title">
     <h2 id="qmaps-claims-title" className="text-2xl font-bold">Demandes de gestion des fiches</h2>
     {decisionHistoryAvailable && <OwnedClaimDecisionHistory userId={userId} disabled={locked}
-      onRefused={access.refuse} verifyReceipt={historyReceipt} />}
+      onRefused={access.refuse} verifyReceipt={historyReceipt} onVerified={confirmFromHistory} onReading={setReadingHistory} />}
     {status && <p role="status">{status}</p>}
-    {error && <p role="alert">{error}</p>}
+    {error && <p role="alert">{typeof error === "string" ? error : unconfirmed}</p>}
     {unresolved.filter(attempt => attempt.id !== sendingReview).map(attempt => <div key={attempt.id} className="space-y-2">
       <p>Le résultat reste à vérifier pour {attempt.placeName}.</p>
-      <Button variant="outline" disabled={locked} onClick={() => void retryDecision(attempt)}>Relire la décision</Button>
+      <Button variant="outline" disabled={locked || readingHistory === attempt.id} onClick={() => void retryDecision(attempt)}>Relire la décision</Button>
     </div>)}
+    {staleQueue && query.isSuccess && !query.isFetching && <div className="space-y-2">
+      <p role="alert">La file contient encore une demande déjà traitée.</p>
+      <Button variant="outline" disabled={locked} onClick={() => void query.refetch()}>Actualiser les demandes</Button>
+    </div>}
     {query.isPending ? <p>Chargement des demandes…</p> : query.isError ? <div className="space-y-2">
-      <p role="alert">{query.error.message}</p>
-      <Button variant="outline" disabled={locked} onClick={() => void query.refetch()}>Réessayer</Button>
-    </div> : query.data.length === 0 ? <p>Aucune demande en attente.</p> : <ul className="space-y-2">
-      {query.data.map(claim => {
+      <p role="alert">{queueMissing ? "La file des demandes est indisponible." : query.error.message}</p>
+      <Button variant="outline" disabled={locked} onClick={() => void query.refetch()}>
+        {queueMissing ? "Actualiser les demandes" : "Réessayer"}
+      </Button>
+    </div> : !pending.length ? !staleQueue && <p>Aucune demande en attente.</p> : <ul className="space-y-2">
+      {pending.map(claim => {
         const approvalAvailable = allowsApproval(claim);
-        const decisionUnavailable = (decision === "approve" && !approvalAvailable) || (needsReason && !selectedReason);
+        const decisionUnavailable = readingHistory === claim.id || (decision === "approve" && !approvalAvailable) || (needsReason && !selectedReason);
         return <li key={claim.id} className="space-y-2 rounded border p-3">
           <Link className="font-semibold underline" to={ownedListingUrl(claim.placeId)}
             target={unresolved.length ? "_blank" : undefined} rel={unresolved.length ? "noopener" : undefined}

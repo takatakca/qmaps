@@ -104,6 +104,10 @@ export async function verifyOwnedPlaceHours({ localApi, place, owner, observer, 
   // Des types incorrects ne doivent pas fermer et republier une journée ouverte.
   const rowVersion = () => sql("SELECT xmin::text FROM public.businesses WHERE id=:'place';");
   const untouched = rowVersion();
+  for (const note of ["\uD800", "\0"]) {
+    const expected = { ...second.hours_json, monday: { ...second.hours_json.monday, note } };
+    assert.deepEqual(await save(fullWeek(), expected, 400), { error: "Heures invalides" });
+  }
   for (const monday of [
     { ...withBreak.monday, closed: "false" },
     { ...withBreak.monday, blocks: withBreak.monday.blocks[0] },

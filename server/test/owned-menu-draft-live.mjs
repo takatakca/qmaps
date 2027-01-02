@@ -22,7 +22,10 @@ export async function verifyOwnedMenuDraft({ localApi, owner, observer, fixtureS
     assert.equal(response.status, status, `${method} ${path}`);
     if (privateCache) assert.deepEqual(response.headers.get("cache-control")?.split(",").map(v => v.trim()).sort(), ["no-store", "private"]);
     const result = await response.json();
-    if (status >= 400) assert.deepEqual(Object.keys(result), ["error"]);
+    if (status === 503 && method === "POST") {
+      assert.equal(result.code, "menu_draft_not_attempted");
+      assert.ok(result.error);
+    } else if (status >= 400) assert.deepEqual(Object.keys(result), ["error"]);
     return result;
   }
   const sql = statement => fixtureSql({ place, other, public_item: publicItem, foreign_item: foreignItem, code,
@@ -104,6 +107,29 @@ export async function verifyOwnedMenuDraft({ localApi, owner, observer, fixtureS
   }
   assert.equal((await send("me/publication-terms", { member: owner })).accepted, false);
   const draft = { ...input, fields: { ...fields, name: "  Soupe du jour ", category: " " } };
+  const reader = "public.qmaps_read_owned_menu_draft(uuid,uuid)";
+  const writer = "public.qmaps_create_owned_menu_draft(uuid,uuid,text,text,text,integer)";
+  async function interrupted(routine, check) {
+    sql(`REVOKE EXECUTE ON FUNCTION ${routine} FROM authenticated;`);
+    try {
+      assert.equal((await catalogue()).find(row => row.id === place)?.owner_menu_draft_available, false);
+      for (const browser of [true, false]) await check(browser);
+    } finally {
+      sql(`GRANT EXECUTE ON FUNCTION ${routine} TO authenticated;`);
+    }
+  }
+  for (const routine of [writer, reader]) {
+    await interrupted(routine, async browser => {
+      await create(draft, owner, { browser, status: 503 });
+      await exact(code, owner, { browser, status: routine === reader ? 503 : 404 });
+      const options = { browser, method: "POST", data: draft, privateCache: true };
+      await send(scoped(drafts(), owner), { ...options, status: 401 });
+      await send(scoped(drafts(), owner), { ...options, member: observer, status: 409 });
+      await create({ ...draft, confirmed: false }, owner, { browser, status: 400 });
+      assert.deepEqual(raw(), original);
+    });
+  }
+  assert.equal((await catalogue()).find(row => row.id === place)?.owner_menu_draft_available, true);
   const receipts = await Promise.allSettled([false, true].map(browser => create(draft, owner, { browser })));
   assert.equal(receipts.filter(item => item.status === "fulfilled").length, 1);
   assert.equal(receipts.find(item => item.status === "rejected").reason.actual, 409);
@@ -122,6 +148,15 @@ export async function verifyOwnedMenuDraft({ localApi, owner, observer, fixtureS
   assert.equal(stored[code].is_available, false);
   assert.equal(stored[code].sort_order, 0);
   assert.equal(stored[code].price_cents, 0);
+  // A lost confirmation must remain readable even during a later writer outage.
+  await interrupted(writer, async browser => {
+    assert.deepEqual(await exact(code, owner, { browser }), expected);
+    await exact(code, observer, { browser, status: 404 });
+  });
+  await interrupted(reader, browser => exact(code, owner, { browser, status: 503 }));
+  assert.deepEqual(await exact(), expected);
+  assert.deepEqual(raw(), stored);
+  assert.deepEqual(await publicMenu(), originallyPublic);
 
   // 045 creates only a private row. Its UUID is the exact 044 item, and only
   // that separately confirmed change can add it to the 043 public projection.

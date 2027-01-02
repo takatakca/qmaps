@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ownedAdminQueryKey } from "@/lib/ownedAdminQueries";
 import OwnedWorkspace from "@/pages/OwnedWorkspace";
 
 const api = "/api/v1/browser/";
@@ -1598,6 +1599,38 @@ describe("claiming a QMAPS listing", () => {
     expect(sent).toHaveLength(1);
   });
 
+  it.each([
+    { code: "claim_submission_conflict", error: "Dépôt déjà en attente", refused: true },
+    { code: "claim_withdrawal_conflict", error: "La demande n’est plus disponible", refused: false },
+    { code: "claim_submission_conflict", error: "La demande n’est plus disponible", status: "pending", refused: false },
+  ])("vérifie le reçu du dépôt en cas de 409 contradictoire ($code, $status)", async ({ refused, ...body }) => {
+    const receiptPath = api + "places/" + placeId + "/claim/receipt" + account + "&requestId=";
+    const posts: string[] = [];
+    const reads: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+      if (url === api + "me") return Response.json(viewer);
+      if (url === placePath) return Response.json({ id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: true });
+      if (url === claimPath && options.method === "POST") {
+        posts.push(JSON.parse(String(options.body)).requestId);
+        return Response.json(body, { status: 409 });
+      }
+      if (url === claimPath) return Response.json({ status: posts.length ? "pending" : "none" });
+      if (url.startsWith(receiptPath) && options.method === "GET") {
+        reads.push(url);
+        return Response.json({ status: "pending", requestId: posts[0] });
+      }
+      throw new Error("Requête inattendue");
+    });
+    await open();
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    await act(async () => claimForm()());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande est en cours de vérification"));
+    expect(posts).toHaveLength(1);
+    expect(reads).toEqual(refused ? [] : [receiptPath + posts[0]]);
+    expect(host.textContent?.includes("Ce nouvel envoi n’a pas été enregistré.")).toBe(refused);
+    expect(host).not.toHaveTextContent("Ce nouvel envoi n’a pas pu être confirmé.");
+  });
+
   it("rechecks the listing after conflict rather than leaving an unusable resubmit form open", async () => {
     let assigned = false;
     const request = vi.fn(async (url: string, options: RequestInit) => {
@@ -1686,11 +1719,17 @@ describe("deciding a claim in the QMAPS console", () => {
     let current = admin;
     let submitted = false;
     let reads = 0;
+    let returning = false;
+    let finishRefresh!: (response: Response) => void;
     const refuseChangedAccount = () => Response.json({ error: "Session modifiée" }, { status: 409 });
     const request = vi.fn(async (url: string, options?: RequestInit) => {
       if (url === api + "me") return Response.json(current);
       if (url === overviewPath || url === otherConsole) {
         return Response.json({ places: 1, accounts: 2, media: 0, database: "PostgreSQL" });
+      }
+      if (url === queuePath && returning) {
+        returning = false;
+        return new Promise<Response>(resolve => { finishRefresh = resolve; });
       }
       if (url === queuePath) return current === admin ? Response.json(submitted ? [] : [pendingRow]) : refuseChangedAccount();
       if (url === otherQueue) return current === otherAdmin ? Response.json([]) : refuseChangedAccount();
@@ -1719,9 +1758,19 @@ describe("deciding a claim in the QMAPS console", () => {
     await act(async () => host.querySelector<HTMLAnchorElement>('header a[href="/compte"]')!.click());
     await vi.waitFor(() => expect(host.querySelector("h1")).toHaveTextContent("Mon espace QMAPS"));
     expect(button(retryDecision)).toBeUndefined();
+    // A fast return can display a cached empty queue during the refetch.
+    // Its text alone does not mean the receipt can be reopened yet.
+    cache.setQueryData([...ownedAdminQueryKey(admin.id), "claims"], []);
+    returning = true;
     await act(async () => host.querySelector<HTMLAnchorElement>('header a[href="/console"]')!.click());
-    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande en attente."));
-    expect(button(retryDecision)).toBeEnabled();
+    await vi.waitFor(() => expect(finishRefresh).toBeTypeOf("function"));
+    expect(button(retryDecision)).toBeDisabled();
+    expect(reads).toBe(1);
+    await act(async () => finishRefresh(Response.json([])));
+    await vi.waitFor(() => {
+      expect(host).toHaveTextContent("Aucune demande en attente.");
+      expect(button(retryDecision)).toBeEnabled();
+    });
     expect(reads).toBe(1);
 
     if (scenario === "same administrator") {
@@ -1747,6 +1796,85 @@ describe("deciding a claim in the QMAPS console", () => {
     expect(button(retryDecision)).toBeUndefined();
     expect(reads).toBe(2);
     expect(request.mock.calls.filter(([, options]) => options?.method === "POST").map(([url]) => url)).toEqual([approvePath]);
+  });
+
+  it.each([approvePath, rejectPath, codedRejectPath].flatMap(path =>
+    ["claim_decision_not_attempted", "claim_decision_rolled_back"].map(refusal => ({ path, refusal })),
+  ))("exige une nouvelle confirmation après $refusal ($path)", async ({ path, refusal }) => {
+    const coded = path === codedRejectPath;
+    const approval = path === approvePath;
+    const submit = approval ? confirmLabel : rejectLabel;
+    const before = { ...pendingRow, reviewVersion: "a".repeat(64) };
+    const after = { ...before, placeName: "Papeterie du canal", reviewVersion: "b".repeat(64) };
+    const writes: unknown[] = [];
+    const code = coded ? { rejectionCode: "contact_unverified" } : {};
+    const status = approval ? "approved" : "rejected";
+    const request = vi.fn(async (url: string, options?: RequestInit) => {
+      if (url === api + "me") return Response.json({ ...viewer, roles: ["admin"] });
+      if (url === overviewPath) return Response.json({ places: 1, accounts: 1, media: 0,
+        database: "PostgreSQL", claim_rejection_reason_available: coded });
+      if (url === "/qmaps-release.json") return Response.json({ sha: "a".repeat(40) });
+      if (url === "/api/v1/release") return Response.json({ service: "QMAPS", component: "api", sha: "b".repeat(40) });
+      if (["console/listing-reports", "console/photo-reports", "console/closures"].some(route => url === api + route + account))
+        return Response.json([]);
+      if (url === queuePath) return Response.json(writes.length === 2 ? [] : [writes.length ? after : before]);
+      if (url === path && options?.method === "POST") {
+        writes.push(JSON.parse(String(options.body)));
+        return writes.length === 1
+          ? Response.json({ code: refusal, error: "Décision indisponible" }, { status: 503 })
+          : Response.json({ status });
+      }
+      if (url === detailPath) return Response.json({ id: claimId, status, decidedByViewer: true, attributionConfirmed: approval, ...code });
+      throw new Error("Opération inattendue");
+    });
+    vi.stubGlobal("fetch", request);
+    await open("/console");
+    const click = async (label: string) => {
+      await vi.waitFor(() => expect(button(label)).toBeEnabled());
+      await act(async () => button(label)!.click());
+    };
+    await click("Examiner la demande");
+    if (!approval) await click("Refuser");
+    const reason = () => host.querySelector<HTMLSelectElement>('select[name="claim-rejection-code"]')!;
+    const consent = async () => {
+      if (coded) await act(async () => {
+        reason().value = "contact_unverified";
+        reason().dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+      await click(submit);
+    };
+    await consent();
+    await vi.waitFor(() => expect(host).toHaveTextContent(after.placeName));
+    expect(host).toHaveTextContent("Décision indisponible");
+    expect(button(retryDecision)).toBeUndefined();
+    expect(button(submit)).toBeDisabled();
+    if (coded) expect(reason()).toHaveValue("");
+    expect(request.mock.calls.some(([url]) => url === detailPath)).toBe(false);
+    expect(writes).toEqual([{ confirmed: { reviewVersion: before.reviewVersion }, ...code }]);
+    await consent();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande en attente."));
+    expect(writes).toEqual([before, after].map(({ reviewVersion }) => ({ confirmed: { reviewVersion }, ...code })));
+  });
+
+  it.each([
+    { status: 503, payload: { error: "Décision indisponible" } },
+    { status: 503, payload: { error: "Interruption", code: "other" } },
+    { status: 503, payload: { error: "Interruption", code: "claim_submission_rolled_back" } },
+    { status: 500, payload: { error: "Interruption", code: "claim_decision_rolled_back" } },
+    { status: 503, payload: { error: "Interruption", code: "claim_decision_not_attempted", status: "approved" } },
+    { status: 500, payload: { error: "Interruption", code: "claim_decision_not_attempted" } },
+  ])("garde la décision en attente si le refus est ambigu ($status, $payload)", async ({ status, payload }) => {
+    const requests = await openApproval({
+      queue: () => Response.json([pendingRow]),
+      post: () => Response.json(payload, { status }),
+      detail: () => Response.json({ id: claimId, status: "pending", decidedByViewer: false, attributionConfirmed: false }),
+    });
+    await act(async () => button(confirmLabel)!.click());
+    await vi.waitFor(() => expect(button(retryDecision)).toBeEnabled());
+    expect(button(confirmLabel)).toBeUndefined();
+    expect(button("Examiner la demande")?.matches(":enabled")).toBeFalsy();
+    expect(requests()).toEqual([["GET", queuePath], ["POST", approvePath], ["GET", detailPath], ["GET", queuePath]]);
   });
 
   it.each(["match", "mismatch", "legacy after capability"])("needs an exact receipt for the selected applicant-facing reason (%s)", async mode => {
@@ -1786,11 +1914,11 @@ describe("deciding a claim in the QMAPS console", () => {
     await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
     await vi.waitFor(() => expect(button(rejectLabel)).toBeEnabled());
     await act(async () => button(rejectLabel)!.click());
-    await vi.waitFor(() => expect(host).toHaveTextContent(matches ? "Demande refusée. Motif visible par le demandeur." :
+    await vi.waitFor(() => expect(host).toHaveTextContent(matches ? "Demande refusée. Motif enregistré." :
       rolledBack ? "Ce serveur ne confirme pas la disponibilité des motifs de refus." : unconfirmed));
     expect(request.mock.calls.filter(([, options]) => options?.method === "POST").map(([url]) => url)).toEqual([codedRejectPath]);
     expect(request.mock.calls.filter(([url]) => url === detailPath)).toHaveLength(rolledBack ? 0 : 1);
-    if (!matches) expect(host).not.toHaveTextContent("Demande refusée. Motif visible par le demandeur.");
+    if (!matches) expect(host).not.toHaveTextContent("Demande refusée. Motif enregistré.");
   });
 
   it.each([
@@ -2116,6 +2244,46 @@ describe("deciding a claim in the QMAPS console", () => {
     expect(requests()).toEqual(recovered);
   });
 
+  it.each([
+    { receiptStatus: 429, missingQueue: false, decision: "approve" },
+    { receiptStatus: 503, missingQueue: true, decision: "reject" },
+    { receiptStatus: 404, missingQueue: true, decision: "approve" },
+  ] as const)("préserve la relecture du reçu après un GET $receiptStatus et une file absente ($missingQueue)", async ({
+    receiptStatus, missingQueue, decision,
+  }) => {
+    const approving = decision === "approve";
+    let sent = false;
+    let reads = 0;
+    const requests = await openApproval({
+      queue: () => sent && missingQueue
+        ? Response.json({ error: "Introuvable" }, { status: 404 })
+        : Response.json([pendingRow]),
+      post: () => {
+        sent = true;
+        throw new TypeError("Réponse interrompue");
+      },
+      detail: () => ++reads === 1
+        ? Response.json({ error: "Lecture indisponible" }, { status: receiptStatus })
+        : Response.json(approving ? approvedDetail : { ...approvedDetail, status: "rejected", attributionConfirmed: false }),
+    }, decision);
+    await act(async () => button(approving ? confirmLabel : rejectLabel)!.click());
+    await vi.waitFor(() => {
+      expect(button(retryDecision)).toBeEnabled();
+      if (missingQueue) expect(button("Actualiser les demandes")).toBeEnabled();
+      else expect(button("Examiner la demande")).toBeDisabled();
+    });
+    expect(host).not.toHaveTextContent(pendingRow.email);
+    expect(host).not.toHaveTextContent("La fiche a été attribuée.");
+    await act(async () => button(retryDecision)!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent(approving ? "La fiche a été attribuée." : "Demande refusée."));
+    expect(button(retryDecision)).toBeUndefined();
+    expect(button("Examiner la demande")).toBeUndefined();
+    expect(requests()).toEqual([
+      ["GET", queuePath], ["POST", approving ? approvePath : rejectPath], ["GET", detailPath],
+      ["GET", queuePath], ["GET", detailPath], ["GET", queuePath],
+    ]);
+  });
+
   it("does not treat a non-session 409 on the receipt as a change of administrator", async () => {
     const requests = await openApproval({
       queue: () => Response.json([pendingRow]),
@@ -2133,7 +2301,7 @@ describe("deciding a claim in the QMAPS console", () => {
   it.each([
     { decision: "approve" as const, flag: "decidedByViewer", value: false },
     { decision: "reject" as const, flag: "decidedByViewer", value: false },
-    { decision: "approve" as const, flag: "attributionConfirmed", value: false },
+    { decision: "approve" as const, flag: "attributionConfirmed", value: undefined },
     { decision: "approve" as const, flag: "id", value: placeId },
   ])("does not confirm $decision from a nominal POST when the exact receipt differs in $flag", async ({ decision, flag, value }) => {
     const approving = decision === "approve";
@@ -2154,6 +2322,29 @@ describe("deciding a claim in the QMAPS console", () => {
     expect(host).not.toHaveTextContent(approving ? "La fiche a été attribuée." : "Demande refusée.");
     expect(requests()).toEqual([
       ["GET", queuePath], ["POST", approving ? approvePath : rejectPath], ["GET", detailPath], ["GET", queuePath],
+    ]);
+  });
+
+  it.each(["approve" as const, "reject" as const])("écarte uniquement la demande déjà traitée sur une ancienne API (%s)", async decision => {
+    const approval = decision === "approve";
+    const next = { ...pendingRow, id: "243ee670-8eda-4340-8967-78a99f892918", contactName: "Nouvelle demande" };
+    let reads = 0;
+    const requests = await openApproval({
+      queue: () => Response.json(++reads === 1 ? [pendingRow] : reads === 2 ? [pendingRow, next] : [next]),
+      post: () => Response.json({ status: approval ? "approved" : "rejected" }),
+    }, decision);
+    await act(async () => button(approval ? confirmLabel : rejectLabel)!.click());
+    await vi.waitFor(() => expect(button("Actualiser les demandes")).toBeEnabled());
+    expect(host).toHaveTextContent("Statut retourné");
+    expect(host).not.toHaveTextContent("La fiche a été attribuée.");
+    expect(host).not.toHaveTextContent(pendingRow.email);
+    expect(button("Relire la décision")).toBeUndefined();
+    await act(async () => button("Actualiser les demandes")!.click());
+    await vi.waitFor(() => expect(button("Actualiser les demandes")).toBeUndefined());
+    await act(async () => button("Examiner la demande")!.click());
+    expect(host).toHaveTextContent(next.contactName);
+    expect(requests()).toEqual([
+      ["GET", queuePath], ["POST", approval ? approvePath : rejectPath], ["GET", detailPath], ["GET", queuePath], ["GET", queuePath],
     ]);
   });
 
@@ -2260,10 +2451,25 @@ describe("deciding a claim in the QMAPS console", () => {
     ]);
   });
 
+  it.each([200, 503])("distingue une approbation confirmée de l’attribution actuelle après transfert (POST %s)", async status => {
+    const requests = await openApproval({
+      queue: () => Response.json([pendingRow]),
+      post: () => status === 200 ? Response.json({ status: "approved" }) : Response.json({ error: "Réponse perdue" }, { status }),
+      detail: () => Response.json({ ...approvedDetail, attributionConfirmed: false }),
+    });
+    await act(async () => button(confirmLabel)!.click());
+    await vi.waitFor(() => expect(host.querySelector('[role="status"]')).toHaveTextContent(
+      "Demande approuvée. L’attribution actuelle n’est pas confirmée par ce reçu."));
+    expect(host).not.toHaveTextContent(unconfirmed);
+    expect(host).not.toHaveTextContent("La fiche a été attribuée");
+    expect(button("Examiner la demande")).toBeUndefined();
+    expect(requests()).toEqual([["GET", queuePath], ["POST", approvePath], ["GET", detailPath], ["GET", queuePath]]);
+  });
+
   it.each([
     { ...approvedDetail, id: placeId },
     { ...approvedDetail, decidedByViewer: false },
-    { ...approvedDetail, attributionConfirmed: false },
+    { ...approvedDetail, attributionConfirmed: "false" },
     { ...approvedDetail, status: "superseded" },
     { ...approvedDetail, status: "rejected" },
     { ...approvedDetail, status: "pending" },
@@ -2389,13 +2595,32 @@ describe("deciding a claim in the QMAPS console", () => {
     expect(requests()).toEqual([["GET", queuePath], ["POST", approvePath], ["GET", queuePath]]);
   });
 
-  it("préserve le conflit 409 explicite et ne relit que la file", async () => {
+  it.each([
+    { error: "Conflit" },
+    { error: "La demande n’est plus disponible", code: "claim_submission_conflict" },
+    { error: "La demande n’est plus disponible", code: "claim_decision_conflict", status: "approved" },
+  ])("vérifie le reçu de décision pour un 409 contradictoire sans nouvel envoi ($code, $status)", async body => {
+    let submitted = false;
     const requests = await openApproval({
-      queue: () => Response.json([pendingRow]),
-      post: () => Response.json({ error: "La demande n’est plus disponible" }, { status: 409 }),
+      queue: () => Response.json(submitted ? [] : [pendingRow]),
+      post: () => { submitted = true; return Response.json(body, { status: 409 }); },
+      detail: () => Response.json(approvedDetail),
     });
     await act(async () => button(confirmLabel)!.click());
-    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("La demande n’est plus disponible"));
+    await vi.waitFor(() => expect(host).toHaveTextContent("La fiche a été attribuée"));
+    expect(requests()).toEqual([["GET", queuePath], ["POST", approvePath], ["GET", detailPath], ["GET", queuePath]]);
+  });
+
+  it.each([
+    { error: "La demande n’est plus disponible" },
+    { error: "La fiche a changé", code: "claim_decision_conflict" },
+  ])("préserve le conflit 409 explicite et ne relit que la file ($error)", async body => {
+    const requests = await openApproval({
+      queue: () => Response.json([pendingRow]),
+      post: () => Response.json(body, { status: 409 }),
+    });
+    await act(async () => button(confirmLabel)!.click());
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent(body.error));
     expect(host).not.toHaveTextContent(unconfirmed);
     expect(host).not.toHaveTextContent("La fiche a été attribuée");
     expect(host.querySelector('input[type="checkbox"]')).not.toBeChecked();

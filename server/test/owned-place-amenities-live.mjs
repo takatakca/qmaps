@@ -108,6 +108,18 @@ export async function verifyOwnedPlaceAmenities({ localApi, place, owner, observ
     { ...empty, single: [] }, { boolean: {}, single: {} }, { ...empty, unexpected: [] }]) {
     await save(empty, invalid, 400);
   }
+  // A nested value or key can be valid JSON but unreadable as PostgreSQL
+  // jsonb. This is a malformed snapshot, not a stale edit or a server error.
+  for (const section of [
+    { single: { wifi: "\ud83d" } },
+    { boolean: { ["avant\0clé"]: true } },
+    { multi: { parking: ["Cour\udc00"] } },
+    { single: { historique: { note: "avant\0après" } } },
+    { multi: { ["a\ud800b"]: ["Été"] } },
+  ]) {
+    assert.deepEqual(await save(empty, { ...newLegacy.expected, ...section }, 400),
+      { error: "Commodités invalides" });
+  }
   assert.deepEqual(await read(), newLegacy);
   console.log("Owner amenities reject malformed revisions and preserve the exact legacy snapshot.");
 
@@ -127,7 +139,7 @@ export async function verifyOwnedPlaceAmenities({ localApi, place, owner, observ
   // without its own entry in the legacy text array.
   const inherited = {
     boolean: { [uneditable]: true },
-    single: { wifi: "Code invité historique", ancien_service: "Ancienne option" },
+    single: { wifi: "Code invité historique", "Ancien service 🧳": "Ancienne option 🛎️" },
     multi: { parking: ["Street", "Cour intérieure", "Private Lot"], ancien_acces: ["Accès historique"] },
   };
   await seedAttributes({ ...privateAttributes, ...inherited });

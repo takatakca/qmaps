@@ -34,6 +34,9 @@ insert into public.businesses (id,name,address,city,is_active,is_open,status) va
   ('f3000000-0000-4000-8000-000000000032','QA suivi de fermeture','32 rue Fictive','Gatineau',true,true,'open'),
   ('f3000000-0000-4000-8000-000000000033','QA retrait après fermeture','33 rue Fictive','Gatineau',true,true,'open'),
   ('f3000000-0000-4000-8000-000000000034','QA statut masqué','34 rue Fictive','Gatineau',true,false,'hidden');
+-- A rejected address edit must leave the map pin intact after approval.
+update public.businesses set latitude=45.476, longitude=-75.701
+  where id='f3000000-0000-4000-8000-000000000031';
 -- A storefront may have both public news and a separate shop action.
 insert into public.business_content (id,business_id,kind,title,body,link_url,is_published) values
   ('f3000000-0000-4000-8000-000000000020','f3000000-0000-4000-8000-000000000004','post',
@@ -46,6 +49,10 @@ insert into public.business_content (id,business_id,kind,title,body,link_url,is_
    'Bouton boutique QA','Ce bouton n’est pas une actualité.','https://example.invalid/store',true),
   ('f3000000-0000-4000-8000-000000000024','f3000000-0000-4000-8000-000000000001','action',
    'Brouillon de bouton QA','Ne pas afficher ce brouillon.','https://example.invalid/draft-store',false);
+-- Unpublished menu content follows the listing when the claim is approved.
+insert into public.business_menu_items (id,business_id,name,price_cents,currency,is_available) values
+  ('f3000000-0000-4000-8000-000000000025','f3000000-0000-4000-8000-000000000001',
+   'Brouillon du menu QA',825,'CAD',false);
 insert into public.business_claim_requests (id,business_id,user_id,contact_name,business_email,message) values
   ('f3000000-0000-4000-8000-000000000011','f3000000-0000-4000-8000-000000000004',
    'f3000000-0000-4000-8000-000000000013','QA applicant', 'qa-claim@example.invalid','Owner assigned after the initial claim request.'),
@@ -185,6 +192,8 @@ do $test$
 declare target uuid := 'f3000000-0000-4000-8000-000000000001'; accepted_request uuid;
   applicant uuid := 'f3000000-0000-4000-8000-000000000013';
   submission uuid := 'f3000000-0000-4000-8000-000000000100';
+  listing_status text;
+  expected_confirmation boolean;
 begin
   if not exists (
     select 1 from public.business_claim_requests q join public.businesses b on b.id=q.business_id
@@ -218,6 +227,26 @@ begin
     where status='approved' and "decidedByViewer" and "attributionConfirmed") then
     raise exception 'Receipt should confirm the assignment when its account is active again';
   end if;
+  -- Legacy rows can leave the directory while is_active stays true.
+  for listing_status, expected_confirmation in values
+      ('hidden',false), ('permanently_closed',false), ('temporarily_closed',true), ('seasonal',true), ('open',true)
+  loop
+    update public.businesses set status=listing_status,is_open=(listing_status='open') where id=target;
+    -- Only the applicant has an existing claim on this listing.
+    if public.qmaps_place_claim_state(target) is distinct from
+        (case when expected_confirmation then 'none' else 'not_found' end) then
+      raise exception 'Wrong claim status for a non-applicant on listing status %', listing_status;
+    end if;
+    perform set_config('qmaps.user_id',applicant::text,true);
+    if public.qmaps_place_claim_state(target) is distinct from 'approved' then
+      raise exception 'Lost private approval on listing status %', listing_status;
+    end if;
+    perform set_config('qmaps.user_id','f3000000-0000-4000-8000-000000000010',true);
+    if not exists(select 1 from public.qmaps_read_place_claim_decision(accepted_request)
+      where status='approved' and "decidedByViewer" and "attributionConfirmed"=expected_confirmation) then
+      raise exception 'Wrong current attribution or lost approval for listing status %', listing_status;
+    end if;
+  end loop;
   update public.businesses set is_active=false where id=target;
   if not exists(select 1 from public.qmaps_read_place_claim_decision(accepted_request)
     where status='approved' and "decidedByViewer" and not "attributionConfirmed") then
@@ -279,6 +308,11 @@ from generate_series(1,21) n;
 insert into public.business_claim_requests(business_id,user_id,status,contact_name,business_email,message,created_at)
 values('f4000000-0000-4000-8000-000000000001','f3000000-0000-4000-8000-000000000013','pending',
        'Nom privé','privé@example.invalid','Note privée',now()-interval '1 day');
+-- On the continuation page, legacy hidden and closed listings can still be active.
+update public.businesses set status='hidden',is_open=false where id='f4000000-0000-4000-8000-000000000018';
+update public.businesses set status='permanently_closed',is_open=false where id='f4000000-0000-4000-8000-000000000019';
+update public.businesses set status='temporarily_closed',is_open=false where id='f4000000-0000-4000-8000-000000000020';
+update public.businesses set status='seasonal',is_open=false where id='f4000000-0000-4000-8000-000000000021';
 insert into qmaps_private.publisher_blocks(viewer,publisher,label)
 values('f3000000-0000-4000-8000-000000000013','f3000000-0000-4000-8000-000000000012','Éditeur bloqué');
 set local role authenticated;
@@ -301,6 +335,15 @@ begin
       where h."placeId"='f4000000-0000-4000-8000-000000000001' and h.status='pending'
         and h.name='Fiche de suivi 1') <> 1 then
     raise exception 'History disagrees with exact claim state or repeats a listing';
+  end if;
+  if (select count(*) from public.qmaps_own_place_claim_history('f4000000-0000-4000-8000-000000000017') h
+      where h.status='rejected' and h."createdAt"=now() and (
+        (h."placeId" in ('f4000000-0000-4000-8000-000000000018','f4000000-0000-4000-8000-000000000019')
+          and h.name is null)
+        or (h."placeId"='f4000000-0000-4000-8000-000000000020' and h.name='Fiche de suivi 20')
+        or (h."placeId"='f4000000-0000-4000-8000-000000000021' and h.name='Fiche de suivi 21')
+      )) <> 4 then
+    raise exception 'Private claim history must retain decisions and only name directory-visible listings';
   end if;
 end
 $test$;
@@ -347,7 +390,8 @@ begin
   select id into strict legacy_claim from public.business_claim_requests where business_id=legacy_place;
   update public.businesses set status='permanently_closed',is_open=false where id in (keyed_place,legacy_place);
 
-  if public.qmaps_read_place_claim_submission(keyed_place,receipt_key) is distinct from 'pending'
+  if public.qmaps_place_claim_state(keyed_place) is distinct from 'pending'
+    or public.qmaps_read_place_claim_submission(keyed_place,receipt_key) is distinct from 'pending'
     or public.qmaps_submit_place_claim_with_receipt(keyed_place,test_name,test_email,test_message,receipt_key)
       is distinct from 'pending'
     or public.qmaps_submit_place_claim(legacy_place,test_name,test_email,test_message) is distinct from 'pending'
@@ -369,7 +413,8 @@ begin
   end if;
 
   perform set_config('qmaps.user_id',applicant::text,true);
-  if public.qmaps_read_place_claim_submission(keyed_place,receipt_key) is distinct from 'rejected' then
+  if public.qmaps_place_claim_state(keyed_place) is distinct from 'rejected'
+    or public.qmaps_read_place_claim_submission(keyed_place,receipt_key) is distinct from 'rejected' then
     raise exception 'The rejected claim receipt was lost';
   end if;
   update public.businesses set status='open',is_open=true where id=keyed_place;

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ownerReviewSelection, readOwnerReviews } from "../owner-reviews.mjs";
+import { transaction } from "../accounts.mjs";
+import { ownerReviewSelection, publishOwnerReply, readOwnerReviews } from "../owner-reviews.mjs";
 
 const place = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
 const anotherPlace = "1944a6d1-a00d-49b9-84b0-c480074e3f27";
@@ -47,4 +48,66 @@ test("exact older review reads are scoped and empty owned reads are distinct fro
   assert.deepEqual(await readOwnerReviews(query([{ items }]), place, owner, exact), { items, nextAfter: null });
   assert.deepEqual(await readOwnerReviews(query([{ items: [] }]), place, owner, exact), { items: [], nextAfter: null });
   await assert.rejects(readOwnerReviews(query([]), place, owner, exact), { status: 404 });
+});
+
+const version = "a".repeat(64);
+const visible = reviewVersion => [{ items: [{ id: id(1), reviewVersion }] }];
+const rolledBack = ["BEGIN ISOLATION LEVEL REPEATABLE READ", "read", "write", "ROLLBACK", "release"];
+
+function interruptedReply(code, afterRollback) {
+  const calls = [];
+  const db = {
+    async query(sql, values) {
+      if (sql.includes("SELECT page.items")) {
+        assert.deepEqual(values, [place, owner, id(1), null, null, 1]);
+        calls.push("read");
+        return { rows: calls.includes("release") ? afterRollback() : visible(version) };
+      }
+      if (sql.includes("qmaps_publish_owner_reply")) {
+        assert.deepEqual(values, [place, id(1), "Merci"]);
+        calls.push("write");
+        throw Object.assign(new Error("interrupted write"), { code });
+      }
+      calls.push(sql);
+    },
+    release() { calls.push("release"); },
+  };
+  const scoped = (viewer, work, options) => {
+    assert.equal(viewer, owner);
+    return transaction({ connect: async () => db }, work, options);
+  };
+  return { calls, publish: expected => publishOwnerReply(scoped, owner, place, id(1), "Merci", expected) };
+}
+
+for (const [scenario, rows, status, message] of [
+  ["a transfer", [], 403, "Accès refusé"],
+  ["a hidden review", [{ items: [] }], 404, "Avis introuvable"],
+  ["a changed review or reply", visible("b".repeat(64)), 409, "L’avis ou la réponse a changé depuis la lecture"],
+  ["an unchanged review", visible(version), 409, "Publication interrompue par une modification simultanée"],
+]) {
+  test(`a fresh read after rollback distinguishes ${scenario} without replaying the reply`, async () => {
+    for (const code of ["40001", "40P01"]) {
+      const { calls, publish } = interruptedReply(code, () => rows);
+      await assert.rejects(publish(version), { status, message });
+      assert.deepEqual(calls.slice(0, -2), [...rolledBack, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY", "read"]);
+      assert.match(calls.at(-2), /^(COMMIT|ROLLBACK)$/);
+      assert.equal(calls.at(-1), "release");
+    }
+  });
+}
+
+test("a failed diagnostic read propagates once, without guessing the result", async () => {
+  const failure = Object.assign(new Error("interrupted read"), { code: "40001" });
+  const { calls, publish } = interruptedReply("40P01", () => { throw failure; });
+  await assert.rejects(publish(version), error => error === failure);
+  assert.deepEqual(calls, [...rolledBack, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY", "read", "ROLLBACK", "release"]);
+});
+
+test("legacy replies and unrelated SQL errors do not trigger a diagnostic read", async () => {
+  const legacy = interruptedReply("40001");
+  await assert.rejects(legacy.publish(undefined), { code: "40001" });
+  assert.deepEqual(legacy.calls, ["BEGIN", "write", "ROLLBACK", "release"]);
+  const denied = interruptedReply("42501");
+  await assert.rejects(denied.publish(version), { code: "42501" });
+  assert.deepEqual(denied.calls, rolledBack);
 });
