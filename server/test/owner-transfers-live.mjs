@@ -52,6 +52,8 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
   const pathFor = id => `${queuePath}/${id}`;
   const get = (id, member = admin, options = {}) => send(bound(pathFor(id), member), { member, ...options });
   const queue = (member = admin, options = {}) => send(bound(queuePath, member), { member, ...options });
+  const pagePath = `${queuePath}/page`;
+  const page = (member = admin, options = {}) => send(bound(pagePath, member), { member, ...options });
   const post = (id, operation, data, member = admin, options = {}) =>
     send(bound(`${pathFor(id)}/${operation}`, member), { member, method: "POST", data, ...options });
   const profile = member => send(bound(`places/${place.id}/profile`, member), { member, status: member === owner ? 200 : 404 });
@@ -146,6 +148,34 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
   const version = "public.qmaps_owner_transfer_review_version(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean)";
   const receipt = "public.qmaps_read_owner_transfer_decision(uuid)";
   const initialState = stored();
+  for (const [schema, table] of [
+    ["public", "business_owner_transfer_requests"],
+    ["qmaps_private", "owner_transfer_decisions"],
+  ]) {
+    sql(`ALTER TABLE ${schema}.${table} RENAME TO qa_transfer_paused;`);
+    try {
+      const consoleState = await send(bound("console", admin), { member: admin });
+      assert.equal(consoleState.owner_transfers_available, false);
+      assert.equal(consoleState.owner_transfer_create_available, false);
+      for (const browser of [true, false]) {
+        await send("health", { browser, status: 503 });
+        await queue(admin, { browser, status: 404 });
+        await page(admin, { browser, status: 404 });
+        await get(transfer, admin, { browser, status: 503 });
+        await get(transfer, owner, { browser, status: 403 });
+        for (const action of ["approve", "reject"])
+          await post(transfer, action, valid, admin, { browser, status: 503 });
+        await post(transfer, "approve", valid, owner, { browser, status: 403 });
+      }
+    } finally {
+      sql(`ALTER TABLE ${schema}.qa_transfer_paused RENAME TO ${table};`);
+    }
+    assert.deepEqual(stored(), initialState);
+    assert.deepEqual(await get(transfer), pending(transfer));
+    assert.deepEqual((await page()).items, await queue());
+    for (const browser of [true, false]) await send("health", { browser });
+  }
+  console.log("Transfer storage recovery: both queues, pending receipt, health and 8 decisions stopped before dispatch.");
   for (const [mode, signature] of [
     ["revoke", writer], ["rename", writer], ["rename", nested], ["rename", version],
     ["revoke", receipt], ["rename", receipt],
@@ -306,8 +336,6 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
        $grants$;`);
 
   assert.equal((await send(bound("console", admin), { member: admin })).owner_transfer_paging_available, true);
-  const pagePath = `${queuePath}/page`;
-  const page = (member = admin, options = {}) => send(bound(pagePath, member), { member, ...options });
   await page(admin, { member: undefined, status: 401 });
   await page(owner, { status: 403 });
   await page(admin, { member: otherAdmin, status: 409 });
@@ -316,6 +344,19 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
     await send(`${bound(pagePath, admin)}&after=${after}`, { member: admin, status: 400 });
 
   // A missing queue dependency must not look like a revoked admin role.
+  // The legacy definer calls the page function even when callers have no
+  // direct grant on it. Losing the function itself breaks both projections.
+  sql("ALTER FUNCTION public.qmaps_pending_owner_transfers_page(timestamptz,uuid) RENAME TO qa_page_paused;");
+  try {
+    assert.equal((await send(bound("console", admin), { member: admin })).owner_transfers_available, false);
+    for (const browser of [true, false]) {
+      await queue(admin, { browser, status: 404 });
+      await page(admin, { browser, status: 404 });
+      assert.deepEqual(await get(transfer, actors[winner], { browser }), approved);
+    }
+  } finally {
+    sql("ALTER FUNCTION public.qa_page_paused(timestamptz,uuid) RENAME TO qmaps_pending_owner_transfers_page;");
+  }
   // Check both projections independently and preserve the exact receipt.
   for (const [signature, legacyStatus, pageStatus] of [
     ["qmaps_owner_transfer_review_version(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean)", 404, 404],

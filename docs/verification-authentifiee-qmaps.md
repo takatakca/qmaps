@@ -76,6 +76,10 @@ Ces mêmes modes contrôlent aussi `GET /api/v1/browser/console/owner-transfers/
 
 Sur les deux routes de liste, une fonction de lecture ou de version indisponible entraîne un 404 pour l’administrateur. Un compte sans le rôle requis reçoit toujours 403. Un contexte de compte différent reçoit 409. Le reçu individuel reste indépendant de la file. En mode approbation, la dernière lecture vérifie toujours le reçu de revendication après les contrôles des transferts.
 
+Depuis la migration 063, la liste classique appelle la fonction paginée. Si cette fonction manque, les deux listes répondent 404. Si seul le droit de l’appeler directement est indisponible, la liste classique reste lisible.
+
+En recette isolée, interrompre séparément les tables des demandes, des décisions et des créations de transfert. Les deux routes de santé doivent signaler 503. Une interruption de la file laisse lisibles les reçus de création et les décisions déjà archivées. La lecture d’une décision encore en attente nécessite la file et renvoie alors 503. Si seule la table des créations manque, la file et les décisions restent lisibles. Après rétablissement, vérifier les références initiales et le titulaire avant toute nouvelle confirmation.
+
 En recette isolée, interrompre la décision de transfert entre la lecture et le clic. Seul un 503 avec le code `transfer_decision_not_attempted` et un message d’erreur, sans autre champ, garantit que l’API n’a pas lancé la décision. La console relit la même page, efface la note et demande un nouvel accord. Si le résultat reste incertain, elle consulte le reçu exact. Un 503 à la lecture de ce reçu laisse la décision en attente de vérification et permet de relire le reçu sans renvoyer le transfert.
 
 Pour le dépôt d’un transfert, le 503 JSON avec les seuls champs `code` égal à `transfer_creation_not_attempted` et `error` non vide indique que l’écriture n’a pas démarré. Le brouillon reste modifiable et un nouvel accord est requis. Si la réponse est incertaine, conserver la référence et relire `GET /api/v1/browser/console/owner-transfers/requests/{requestId}` avec le compte d’origine, sans renvoyer le dépôt.

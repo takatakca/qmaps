@@ -1,3 +1,5 @@
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | préserver les reçus de transfert quand la file ou une table manque | 15 erreurs 500 et deux faux 200 corrigés en recette, 12 comparaisons du nº 35 conformes, confirmer la CI sous gel VPS2
+
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | contrôler les index uniques autonomes des consultations après restauration | 15 écarts refusés et 4 références intactes ou renommées acceptées, retrait confirmé dans Chromium, confirmer la CI sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | détecter une clé indisponible avant la prochaine consultation ou le prochain retrait nº 35 | huit erreurs 500 remplacées par huit refus 503, 20 comparaisons HTTP et SQL conformes, confirmer la CI sous gel VPS2

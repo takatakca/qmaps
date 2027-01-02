@@ -176,9 +176,21 @@ const transferProjection = `
     q."placeName", q.reason, q."createdAt", q."approvalAvailable") AS "reviewVersion"`;
 const transferVersion = "public.qmaps_owner_transfer_review_version(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean)";
 const transferLegacyDecision = "public.qmaps_decide_standalone_owner_transfer(uuid,uuid,uuid,uuid,text,text)";
+const transferPage = "public.qmaps_pending_owner_transfers_page(timestamptz,uuid)";
+// The scoped role has no USAGE on qmaps_private. Check the catalogue
+// without granting the caller access to either private receipt table.
+const transferStoreReady = table => `EXISTS (
+  SELECT 1 FROM pg_catalog.pg_class
+  WHERE relnamespace=to_regnamespace('qmaps_private') AND relname='${table}' AND relkind='r')`;
+const transferIntakeStore = transferStoreReady("owner_transfer_initiations");
+const transferQueueStore = `to_regclass('public.business_owner_transfer_requests') IS NOT NULL
+  AND ${transferStoreReady("owner_transfer_decisions")}`;
 const transferVersionReady = `has_function_privilege('authenticated',to_regprocedure('${transferVersion}'),'EXECUTE') IS TRUE`;
+// Since 063 the legacy list calls the page function as its definer. Only
+// a direct page request requires the caller's EXECUTE grant on that function.
 const transferListReady = `has_function_privilege('authenticated',
-  to_regprocedure('public.qmaps_pending_owner_transfers()'), 'EXECUTE') IS TRUE`;
+  to_regprocedure('public.qmaps_pending_owner_transfers()'), 'EXECUTE') IS TRUE
+  AND to_regprocedure('${transferPage}') IS NOT NULL`;
 const transferReceiptReady = `has_function_privilege('authenticated',
   to_regprocedure('public.qmaps_read_owner_transfer_decision(uuid)'), 'EXECUTE') IS TRUE`;
 // Only the versioned entry point runs as the caller. The two routines it
@@ -189,16 +201,16 @@ const transferDecisionReady = `has_function_privilege('authenticated',
   AND to_regprocedure('${transferLegacyDecision}') IS NOT NULL`;
 const ownerTransferReady = `
   (${transferVersionReady}) AND (${transferListReady}) AND (${transferReceiptReady}) AND (${transferDecisionReady})
-  AND to_regclass('qmaps_private.owner_transfer_decisions') IS NOT NULL
+  AND (${transferQueueStore})
   AND has_function_privilege('authenticated',to_regprocedure('${transferLegacyDecision}'),'EXECUTE') IS TRUE`;
 const ownerTransferPagingReady = `has_function_privilege('authenticated',
-  to_regprocedure('public.qmaps_pending_owner_transfers_page(timestamptz,uuid)'), 'EXECUTE') IS TRUE`;
+  to_regprocedure('${transferPage}'), 'EXECUTE') IS TRUE`;
 const transferCreationReady = `has_function_privilege('authenticated',
   to_regprocedure('public.qmaps_create_owner_transfer_initiation(uuid,uuid,uuid,uuid,text)'), 'EXECUTE') IS TRUE`;
 const transferCreationReceiptReady = `has_function_privilege('authenticated',
   to_regprocedure('public.qmaps_read_owner_transfer_initiation(uuid)'), 'EXECUTE') IS TRUE`;
 const ownerTransferInitiationReady = `
-  to_regclass('qmaps_private.owner_transfer_initiations') IS NOT NULL
+  (${transferIntakeStore})
   AND (${transferCreationReady}) AND (${transferCreationReceiptReady})`;
 const moderationRoute = new RegExp(
   "^/v1/console/photo-reports(?:/(" + uuid + ")/(dismiss|remove|preview))?$",
@@ -1089,7 +1101,7 @@ async function route(req, res) {
     if (method === "GET" && target?.toLowerCase() === "requests" && rawDecision) {
       const requestId = claimRequestId({ requestId: rawDecision });
       const result = await scoped(viewer, async db => {
-        if (!await transferAvailable(db, transferCreationReceiptReady))
+        if (!await transferAvailable(db, `(${transferIntakeStore}) AND (${transferCreationReceiptReady})`))
           throw new ApiError(503, "Reçu de création temporairement indisponible");
         return db.query("SELECT * FROM public.qmaps_read_owner_transfer_initiation($1)", [requestId]);
       }, { readOnly: true });
@@ -1098,7 +1110,8 @@ async function route(req, res) {
     if (method === "POST" && !target) {
       try {
         const result = await scoped(viewer, async db => {
-          const available = await transferAvailable(db, transferCreationReady);
+          const available = await transferAvailable(db,
+            `(${transferQueueStore}) AND (${transferIntakeStore}) AND (${transferCreationReady})`);
           const fields = ownerTransferInitiation(await body(req));
           if (!available) return null;
           return db.query("SELECT * FROM public.qmaps_create_owner_transfer_initiation($1,$2,$3,$4,$5)", fields);
@@ -1120,7 +1133,7 @@ async function route(req, res) {
       // Keep the other projection and the individual receipt independent.
       const queueReady = paged ? ownerTransferPagingReady : transferListReady;
       const result = await scoped(viewer, async db => {
-        if (!await transferAvailable(db, `(${transferVersionReady}) AND (${queueReady})`))
+        if (!await transferAvailable(db, `(${transferQueueStore}) AND (${transferVersionReady}) AND (${queueReady})`))
           throw new ApiError(404, "Introuvable");
         if (!paged)
           return db.query(`SELECT ${transferProjection} FROM public.qmaps_pending_owner_transfers() q ORDER BY q."createdAt",q.id`);
@@ -1137,9 +1150,16 @@ async function route(req, res) {
       throw new ApiError(404, "Demande introuvable");
     if (method === "GET" && !decision) {
       const result = await scoped(viewer, async db => {
-        if (!await transferAvailable(db, transferReceiptReady))
-          throw new ApiError(503, "Reçu du transfert temporairement indisponible");
-        return db.query("SELECT * FROM public.qmaps_read_owner_transfer_decision($1)", [target]);
+        const unavailable = "Reçu du transfert temporairement indisponible";
+        if (!await transferAvailable(db, transferReceiptReady)) throw new ApiError(503, unavailable);
+        // The reader returns an archived decision before consulting the live
+        // queue. A missing table only interrupts reads that actually need it.
+        try {
+          return await db.query("SELECT * FROM public.qmaps_read_owner_transfer_decision($1)", [target]);
+        } catch (error) {
+          if (error?.code === "42P01") throw new ApiError(503, unavailable);
+          throw error;
+        }
       }, { readOnly: true });
       return reply(res, 200, first(result));
     }
@@ -1147,7 +1167,7 @@ async function route(req, res) {
       const [place, previousOwner, successor, note, reviewVersion] = ownerTransferDecision(await body(req));
       try {
         const result = await scoped(viewer, async db => {
-          if (!await transferAvailable(db, transferDecisionReady)) return null;
+          if (!await transferAvailable(db, `(${transferQueueStore}) AND (${transferDecisionReady})`)) return null;
           return db.query(
             "SELECT * FROM public.qmaps_decide_reviewed_owner_transfer($1,$2,$3,$4,$5,$6,$7)",
             [target, place, previousOwner, successor, decision === "approve" ? "approved" : "rejected", note, reviewVersion],

@@ -160,6 +160,35 @@ export async function verifyOwnerTransferInitiation({
   assert.deepEqual(listed, { reviewVersion: listed.reviewVersion, id: creation.id, ...identities, placeName: "Commerce à transférer",
     createdAt: creation.createdAt, reason: input.reason, approvalAvailable: true });
 
+  // A second intake must stop before dispatch if its receipt or queue is
+  // missing. The first intake receipt is independent of decision storage.
+  for (const [schema, table] of [
+    ["qmaps_private", "owner_transfer_initiations"],
+    ["qmaps_private", "owner_transfer_decisions"],
+    ["public", "business_owner_transfer_requests"],
+  ]) {
+    sql(`ALTER TABLE ${schema}.${table} RENAME TO qa_intake_paused;`);
+    try {
+      assert.equal(await available(), false);
+      for (const browser of [true, false]) {
+        await send("health", { browser, privateCache: false, status: 503 });
+        await create({ ...input, placeId: competing, requestId: randomUUID() }, admin, { browser, status: 503 });
+        if (table === "owner_transfer_initiations") {
+          await exactRead(input.requestId, admin, { browser, status: 503 });
+          assert.equal((await send(bound(path, admin), { member: admin, browser })).some(t => t.id === creation.id), true);
+        } else {
+          assert.deepEqual(await exactRead(input.requestId, admin, { browser }), creation);
+        }
+      }
+    } finally {
+      sql(`ALTER TABLE ${schema}.qa_intake_paused RENAME TO ${table};`);
+    }
+    assert.equal(pendingCount(competing), "0");
+    assert.equal(businessOwner(), owner.user_id);
+    assert.deepEqual(await exactRead(), creation);
+  }
+  console.log("Transfer intake recovery: 6 creations stopped before dispatch, first receipt and owner preserved.");
+
   const attempts = [admin, otherAdmin].map(member => ({ member,
     body: { ...input, requestId: randomUUID(), placeId: competing, reason: null },
   }));
@@ -180,6 +209,13 @@ export async function verifyOwnerTransferInitiation({
   });
   assert.equal(decision.id, creation.id);
   assert.equal(decision.status, "approved");
+  // An archived decision does not need the live queue to answer.
+  sql("ALTER TABLE public.business_owner_transfer_requests RENAME TO qa_archived_queue;");
+  try {
+    assert.deepEqual(await send(bound(`${path}/${creation.id}`, otherAdmin), { member: otherAdmin }), decision);
+  } finally {
+    sql("ALTER TABLE public.qa_archived_queue RENAME TO business_owner_transfer_requests;");
+  }
   assert.equal(businessOwner(), successor.user_id);
   assert.equal(pendingCount(place), "0");
   assert.deepEqual(await exactRead(), creation);
