@@ -99,6 +99,12 @@ type ClaimDraft = {
 const emptyClaimDraft: ClaimDraft = {
   draft: emptyClaimContact, submission: null, outcome: null, error: "", busy: false, sessionRequired: false, deliveryConfirmed: false,
 };
+// A refusal or withdrawal can also be confirmed by the exact receipt.
+// The current status may have changed since that submission.
+function hasSubmissionReceipt(draft: ClaimDraft) {
+  return draft.deliveryConfirmed || draft.outcome === "rejected" || draft.outcome === "withdrawn";
+}
+
 function rejectedAttempt(reason: unknown, receivedCode?: unknown): Pick<ClaimDraft, "submission" | "outcome" | "error" | "attemptCode"> {
   const withdrawn = reason === "withdrawn";
   return { submission: null, outcome: withdrawn ? "withdrawn" : "rejected", error: "",
@@ -431,7 +437,7 @@ function UnavailableClaimStatus({
   // Only refresh private history here when that view stays mounted.
   const draft = records[key];
   const checked = history.isSuccess || missingRoute(history.error);
-  const canRefreshDraft = checked && (draft?.outcome === "refused" || draft?.deliveryConfirmed);
+  const canRefreshDraft = checked && draft && (draft.outcome === "refused" || hasSubmissionReceipt(draft));
   // A private receipt can outlive the listing. Only show it after this
   // account's history check, and unmount its reader if access changes.
   const submissionReceipt = draft && checked && !history.isFetching && !withdrawal?.sessionRequired &&
@@ -741,7 +747,7 @@ export function OwnedClaim({ userId, place, onVerifySession, recheckListing }: {
     : outcome === "rejected" ? "Le reçu confirme que ce nouvel envoi n’a pas été approuvé."
     : outcome === "withdrawn" ? "Le reçu confirme que ce nouvel envoi a été retiré." : null;
   const missingStatus = missingRoute(query.error);
-  const canRecheckDelivery = missingStatus && (deliveryConfirmed || outcome === "unconfirmed");
+  const canRecheckDelivery = missingStatus && (hasSubmissionReceipt(record) || outcome === "unconfirmed");
   const withdrawalId = query.isSuccess && !sessionRequired && status === "pending" ? query.data.claimId : undefined;
   const receipt = useWithdrawalReceipt(draftKey, !!withdrawal || sessionRequired || isModerationAccessRefusal(query.error), withdrawalId);
   function resolveWithdrawal(id: string, outcome: WithdrawalResolution) {

@@ -767,7 +767,47 @@ describe("claiming a QMAPS listing", () => {
     expect(request.mock.calls.filter(([, options]) => options.method === "POST")).toHaveLength(1);
   });
 
-  it.each([404, 200])("retrouve le suivi hors annuaire après confirmation du reçu malgré un statut absent (%i)", async http => {
+  it.each(["withdrawn", "rejected"])("relit le statut après un reçu %s suivi d’un 404 sur une fiche publiée", async outcome => {
+    let submitted = "";
+    let ready = false;
+    let receipts = 0;
+    const receipt = { status: "rejected", ...(outcome === "withdrawn"
+      ? { reason: "withdrawn" } : { rejectionCode: "business_mismatch" }) };
+    const request = claimRequests((method, options) => {
+      if (method === "POST") {
+        submitted = JSON.parse(String(options.body)).requestId;
+        throw new TypeError("Réponse perdue");
+      }
+      if (!submitted) return Response.json({ status: "none" });
+      return ready ? Response.json(receipt) : Response.json({}, { status: 404 });
+    });
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+      if (url === resource + "/claim/receipt" + account + "&requestId=" + submitted && options.method === "GET") {
+        receipts++;
+        return Response.json({ ...receipt, requestId: submitted });
+      }
+      return request(url, options);
+    });
+    await open();
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    await act(async () => claimForm()());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Les demandes de gestion ne sont pas disponibles"));
+    expect(host).toHaveTextContent(outcome === "withdrawn" ? "Cette tentative a été retirée" : "Fiche incorrecte");
+    expect(button("Actualiser le statut")).toBeEnabled();
+    ready = true;
+    await act(async () => button("Actualiser le statut")!.click());
+    await vi.waitFor(() => expect(button("Soumettre une nouvelle demande")).toBeEnabled());
+    expect(receipts).toBe(1);
+    expect(request.mock.calls.filter(([, options]) => options.method === "POST")).toHaveLength(1);
+  });
+
+  it.each([
+    [404, "pending"], [200, "pending"], [404, "withdrawn"], [200, "withdrawn"], [404, "rejected"], [200, "rejected"],
+  ] as const)("retrouve le suivi hors annuaire malgré un statut absent (%i, reçu %s)", async (http, outcome) => {
+    const receipt = outcome === "pending" ? { status: "pending" } : { status: "rejected",
+      ...(outcome === "withdrawn" ? { reason: "withdrawn" } : { rejectionCode: "contact_unverified" }) };
+    const message = outcome === "withdrawn" ? "Cette tentative a été retirée."
+      : outcome === "rejected" ? "Coordonnées non confirmées." : "Le reçu QMAPS confirme";
     let listed = true;
     let submitted = "";
     let recovered = false;
@@ -787,10 +827,10 @@ describe("claiming a QMAPS listing", () => {
       }
       if (url === claimPath) {
         if (!listed && !recovered) return Response.json({ status: "none" }, { status: http });
-        return Response.json({ status: submitted ? "pending" : "none" });
+        return Response.json(recovered ? receipt : { status: submitted ? "pending" : "none" });
       }
       if (url === resource + "/claim/receipt" + account + "&requestId=" + submitted)
-        return listed ? lost() : Response.json({ status: "pending", requestId: submitted });
+        return listed ? lost() : Response.json({ ...receipt, requestId: submitted });
       throw new Error("Lecture de suivi inattendue");
     });
     vi.stubGlobal("fetch", request);
@@ -806,12 +846,12 @@ describe("claiming a QMAPS listing", () => {
     await vi.waitFor(() => expect(button("Vérifier le reçu de mon envoi")).toBeEnabled());
     expect(button("Actualiser le statut")).toBeUndefined();
     await act(async () => button("Vérifier le reçu de mon envoi")!.click());
-    await vi.waitFor(() => expect(host).toHaveTextContent("Le reçu QMAPS confirme"));
+    await vi.waitFor(() => expect(host).toHaveTextContent(message));
     expect(button("Actualiser le statut")).toBeEnabled();
     recovered = true;
     const before = request.mock.calls.length;
     await act(async () => button("Actualiser le statut")!.click());
-    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande est en cours de vérification."));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Historique de votre demande de gestion"));
     expect(request.mock.calls.slice(before).map(([url, options]) => [url, options.method]))
       .toEqual([[placePath, "GET"], [claimPath, "GET"]]);
     expect(request.mock.calls.filter(([, options]) => options.method === "POST")).toHaveLength(1);

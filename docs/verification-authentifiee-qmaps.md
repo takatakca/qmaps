@@ -92,6 +92,8 @@ Interrompre la lecture du suivi depuis la fiche puis depuis « Suivre cette dema
 
 Si le suivi hors annuaire répond 404 ou indique qu’il n’y a aucune demande malgré un envoi incertain, vérifier le reçu exact. Une réponse 202 ne confirme pas ce reçu. Après confirmation du dépôt par un GET 200, « Actualiser le statut » doit relire la fiche puis le suivi. Vérifier aussi le cas sans dépôt ni historique, qui ne doit pas proposer cette action.
 
+Répéter après retrait par le demandeur et après refus motivé par l’administration. Le reçu exact confirme la fin de cette tentative. « Actualiser le statut » reste disponible sur la fiche et hors annuaire si le statut manque. Une remise en ligne peut permettre une nouvelle demande, sans la soumettre automatiquement ni attribuer la fiche.
+
 ## Vérifier les parcours avec écritures sur une pile jetable
 
 La CI PostgreSQL exécute [la recette isolée](../server/test/authenticated-routing-live.mjs). Elle crée quatre comptes éphémères et une fiche sur sa pile locale isolée de la production. Elle ouvre des sessions pour les trois domaines, confirme la possession et les accès, enregistre une consultation puis le retrait d’une recommandation, et vérifie la persistance et l’isolation entre deux comptes. Elle confirme les révocations et rejoue le mode client en lecture seule sans mutation.
