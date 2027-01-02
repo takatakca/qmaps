@@ -695,6 +695,13 @@ export function OwnedClaim({ userId, place, onVerifySession, recheckListing }: {
         patch({ sessionRequired: true, error: "" });
         return;
       }
+      // This refusal covers only the current POST. A retry with the same
+      // reference may follow a committed submission whose response was lost.
+      if (refusal?.status === 503 && refusal.code === "claim_submission_not_attempted" && requestId !== submission?.requestId) {
+        patch({ submission: null, outcome: "refused",
+          error: "L’envoi n’a pas commencé. Votre saisie est conservée. Vous pouvez réessayer." });
+        return;
+      }
       patch({ error: ambiguous || !refusal
         ? "L’envoi n’a pas été confirmé. Vérifiez votre saisie avant de réessayer."
         : refusal.message });
