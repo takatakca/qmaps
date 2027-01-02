@@ -1,3 +1,5 @@
+2027-01-02 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | préserver les reçus de transfert et suspendre les écritures pendant une restauration partielle | 200 erreurs 500 et un transfert sans actualisation de date reproduits, 580 contrôles ciblés et 639 appels de transfert sur l’assemblage réussis, vérifier la CI sous gel VPS2
+
 2027-01-02 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | conserver les reçus et suspendre les opérations de revendication dépendant de champs en cours de restauration | 218 erreurs 500 et une attribution sans mise à jour de date reproduites, 1 209 appels isolés conformes, confirmer l’assemblage et la CI sous gel VPS2
 
 2027-01-02 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier le refus d’attribution concurrente dans le scénario de transfert du titulaire | échec CI reproduit puis 320 appels de transfert réussis sur la branche et 331 sur l’assemblage, reconfirmer les contrôles sous gel VPS2

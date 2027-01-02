@@ -68,7 +68,26 @@ const ownerReplyRoute = new RegExp("^/v1/places/(" + uuid + ")/reviews/(" + uuid
 const ownerReviewsRoute = new RegExp("^/v1/places/(" + uuid + ")/owner-reviews$", "i");
 const ownReviewRoute = new RegExp("^/v1/places/(" + uuid + ")/reviews/mine$", "i");
 // Definer routines may be restored before the fields they use. Check only
-// the columns needed for this operation, without reading private claim rows.
+// the columns needed for this operation, without reading private rows.
+// All identifiers and types below come from fixed application projections.
+// The scoped role has no USAGE on qmaps_private, so look up the schema by OID.
+function fieldsReady(schema, table, fields) {
+  const pairs = Object.entries(fields).map(([name, type]) => `('${name}','${type}'::regtype)`);
+  return `(SELECT count(*)=${pairs.length}
+    FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid=a.attrelid
+    WHERE c.relnamespace=to_regnamespace('${schema}') AND c.relname='${table}' AND c.relkind='r'
+      AND a.attnum>0 AND NOT a.attisdropped AND (a.attname,a.atttypid) IN (${pairs.join(",")}))`;
+}
+// Both request tables depend on an unconditional BEFORE ROW trigger to
+// validate the status and maintain updated_at on INSERT and UPDATE.
+function validationTriggerReady(table, routine) {
+  return `EXISTS (
+    SELECT 1 FROM pg_catalog.pg_trigger
+    WHERE tgrelid=to_regclass('public.${table}')
+      AND tgfoid=to_regprocedure('public.${routine}()')
+      AND tgenabled IN ('O','A') AND (tgtype & 23)=23 -- ROW (1), BEFORE (2), INSERT (4), UPDATE (16)
+      AND tgqual IS NULL AND tgattr=''::int2vector)`;
+}
 const claimTypes = {
   id: "uuid", business_id: "uuid", user_id: "uuid", status: "text", created_at: "timestamptz",
   contact_name: "text", business_email: "text", message: "text", updated_at: "timestamptz",
@@ -76,11 +95,7 @@ const claimTypes = {
   submission_id: "uuid", applicant_rejection_code: "text",
 };
 function claimFieldsReady(...names) {
-  const pairs = names.map(name => `('${name}','${claimTypes[name]}'::regtype)`);
-  return `(SELECT count(*)=${names.length}
-    FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid=a.attrelid
-    WHERE c.oid=to_regclass('public.business_claim_requests') AND c.relkind='r'
-      AND a.attnum>0 AND NOT a.attisdropped AND (a.attname,a.atttypid) IN (${pairs.join(",")}))`;
+  return fieldsReady("public", "business_claim_requests", Object.fromEntries(names.map(name => [name, claimTypes[name]])));
 }
 // The queue has no terminal outcome. The applicant's exact receipt needs
 // neither the contact fields nor the ordering columns used by the history.
@@ -91,14 +106,8 @@ const claimQueueFields = [...claimSubject, "id", "created_at", "contact_name", "
 const claimReview = ["reviewed_by", "reviewed_at"];
 const claimIntake = [...claimQueueFields, "resolution_reason"];
 const claimDecision = [...claimIntake, ...claimReview];
-// A partially restored table may still accept a decision without updating
-// its timestamp. Require the active BEFORE ROW trigger for INSERT and UPDATE.
-const claimWriteReady = `${claimFieldsReady("updated_at")} AND EXISTS (
-  SELECT 1 FROM pg_catalog.pg_trigger
-  WHERE tgrelid=to_regclass('public.business_claim_requests')
-    AND tgfoid=to_regprocedure('public.validate_business_claim_request()')
-    AND tgenabled IN ('O','A') AND (tgtype & 23)=23 -- ROW (1), BEFORE (2), INSERT (4), UPDATE (16)
-    AND tgqual IS NULL AND tgattr=''::int2vector)`;
+const claimWriteReady = `${claimFieldsReady("updated_at")} AND
+  ${validationTriggerReady("business_claim_requests", "validate_business_claim_request")}`;
 const claimHistoryStore = claimFieldsReady(...claimTimeline);
 const claimReviewHistoryStore = claimFieldsReady("id", "business_id", "status", "resolution_reason", ...claimReview);
 const withdrawalReceiptStore = claimFieldsReady(...claimOutcome, "id");
@@ -224,14 +233,26 @@ const transferProjection = `
 const transferVersion = "public.qmaps_owner_transfer_review_version(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean)";
 const transferLegacyDecision = "public.qmaps_decide_standalone_owner_transfer(uuid,uuid,uuid,uuid,text,text)";
 const transferPage = "public.qmaps_pending_owner_transfers_page(timestamptz,uuid)";
-// The scoped role has no USAGE on qmaps_private. Check the catalogue
-// without granting the caller access to either private receipt table.
-const transferStoreReady = table => `EXISTS (
-  SELECT 1 FROM pg_catalog.pg_class
-  WHERE relnamespace=to_regnamespace('qmaps_private') AND relname='${table}' AND relkind='r')`;
-const transferIntakeStore = transferStoreReady("owner_transfer_initiations");
-const transferQueueStore = `to_regclass('public.business_owner_transfer_requests') IS NOT NULL
-  AND ${transferStoreReady("owner_transfer_decisions")}`;
+const transferDetails = {
+  business_id: "uuid", current_owner_user_id: "uuid", requested_owner_user_id: "uuid",
+  created_at: "timestamptz", reason: "text",
+};
+const transferIntakeStore = fieldsReady("qmaps_private", "owner_transfer_initiations", {
+  ...transferDetails, request_id: "uuid", transfer_id: "uuid", actor_user_id: "uuid",
+});
+const transferReceiptStore = fieldsReady("qmaps_private", "owner_transfer_decisions", {
+  transfer_id: "uuid", business_id: "uuid", previous_owner_user_id: "uuid", requested_owner_user_id: "uuid",
+  actor_user_id: "uuid", status: "text", decided_at: "timestamptz", note: "text",
+});
+// Listing and intake only use the decision key to exclude resolved requests.
+const transferRequests = fields => fieldsReady("public", "business_owner_transfer_requests", fields);
+const transferQueueFields = { ...transferDetails, id: "uuid", status: "text" };
+const transferQueueStore = `${transferRequests(transferQueueFields)} AND
+  ${fieldsReady("qmaps_private", "owner_transfer_decisions", { transfer_id: "uuid" })}`;
+const transferWriteReady = `${transferRequests({ updated_at: "timestamptz" })} AND
+  ${validationTriggerReady("business_owner_transfer_requests", "validate_transfer_request_status")}`;
+const transferDecisionStore = `${transferWriteReady} AND ${transferReceiptStore} AND
+  ${transferRequests({ ...transferQueueFields, reviewed_by: "uuid", reviewed_at: "timestamptz", admin_note: "text" })}`;
 const transferVersionReady = `has_function_privilege('authenticated',to_regprocedure('${transferVersion}'),'EXECUTE') IS TRUE`;
 // Since 063 the legacy list calls the page function as its definer. Only
 // a direct page request requires the caller's EXECUTE grant on that function.
@@ -248,7 +269,7 @@ const transferDecisionReady = `has_function_privilege('authenticated',
   AND to_regprocedure('${transferLegacyDecision}') IS NOT NULL`;
 const ownerTransferReady = `
   (${transferVersionReady}) AND (${transferListReady}) AND (${transferReceiptReady}) AND (${transferDecisionReady})
-  AND (${transferQueueStore})
+  AND (${transferDecisionStore})
   AND has_function_privilege('authenticated',to_regprocedure('${transferLegacyDecision}'),'EXECUTE') IS TRUE`;
 const ownerTransferPagingReady = `has_function_privilege('authenticated',
   to_regprocedure('${transferPage}'), 'EXECUTE') IS TRUE`;
@@ -1179,7 +1200,7 @@ async function route(req, res) {
       try {
         const result = await scoped(viewer, async db => {
           const available = await transferAvailable(db,
-            `(${transferQueueStore}) AND (${transferIntakeStore}) AND (${transferCreationReady})`);
+            `(${transferQueueStore}) AND (${transferWriteReady}) AND (${transferIntakeStore}) AND (${transferCreationReady})`);
           const fields = ownerTransferInitiation(await body(req));
           if (!available) return null;
           return db.query("SELECT * FROM public.qmaps_create_owner_transfer_initiation($1,$2,$3,$4,$5)", fields);
@@ -1221,13 +1242,15 @@ async function route(req, res) {
     if (method === "GET" && !decision) {
       const result = await scoped(viewer, async db => {
         const unavailable = "Reçu du transfert temporairement indisponible";
-        if (!await transferAvailable(db, transferReceiptReady)) throw new ApiError(503, unavailable);
+        if (!await transferAvailable(db, `(${transferReceiptStore}) AND (${transferReceiptReady})`))
+          throw new ApiError(503, unavailable);
         // The reader returns an archived decision before consulting the live
-        // queue. A missing table only interrupts reads that actually need it.
+        // queue. A missing table, column or incompatible projection in the
+        // fallback must not prevent reading a decision already archived.
         try {
           return await db.query("SELECT * FROM public.qmaps_read_owner_transfer_decision($1)", [target]);
         } catch (error) {
-          if (error?.code === "42P01") throw new ApiError(503, unavailable);
+          if (["42P01", "42703", "42804", "42883"].includes(error?.code)) throw new ApiError(503, unavailable);
           throw error;
         }
       }, { readOnly: true });
@@ -1237,7 +1260,7 @@ async function route(req, res) {
       const [place, previousOwner, successor, note, reviewVersion] = ownerTransferDecision(await body(req));
       try {
         const result = await scoped(viewer, async db => {
-          if (!await transferAvailable(db, `(${transferQueueStore}) AND (${transferDecisionReady})`)) return null;
+          if (!await transferAvailable(db, `(${transferDecisionStore}) AND (${transferDecisionReady})`)) return null;
           return db.query(
             "SELECT * FROM public.qmaps_decide_reviewed_owner_transfer($1,$2,$3,$4,$5,$6,$7)",
             [target, place, previousOwner, successor, decision === "approve" ? "approved" : "rejected", note, reviewVersion],

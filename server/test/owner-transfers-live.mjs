@@ -181,6 +181,47 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
     for (const browser of [true, false]) await send("health", { browser });
   }
   console.log("Transfer storage recovery: both queues, pending receipt, health and 8 decisions stopped before dispatch.");
+  // A restored table can be present while the decision writer is still
+  // incomplete. Only the fields projected by each reader should affect it.
+  const requests = "public.business_owner_transfer_requests";
+  const decisions = "qmaps_private.owner_transfer_decisions";
+  for (const [table, column, listStatus, pendingStatus] of [
+    [requests, "business_id", 404, 503],
+    [requests, "reason", 404, 200],
+    [requests, "reviewed_at", 200, 200],
+    [requests, "updated_at", 200, 200],
+    [requests, null, 200, 200],
+    [decisions, "transfer_id", 404, 503],
+    [decisions, "note", 200, 503],
+  ]) {
+    const trigger = "TRIGGER trg_validate_transfer_request_status";
+    sql(`ALTER TABLE ${table} ${column ? `RENAME COLUMN ${column} TO qa_paused` : `DISABLE ${trigger}`};`);
+    try {
+      const state = await send(bound("console", admin), { member: admin });
+      assert.equal(state.owner_transfers_available, false);
+      assert.equal(state.owner_transfer_paging_available, false);
+      assert.equal(state.owner_transfer_create_available, false);
+      for (const browser of [true, false]) {
+        await send("health", { browser, status: 503 });
+        const rows = await queue(admin, { browser, status: listStatus });
+        const batch = await page(admin, { browser, status: listStatus });
+        if (listStatus === 200) {
+          assert.deepEqual(batch.items, rows);
+          assert.deepEqual(rows.find(row => row.id === transfer), selected);
+        }
+        const result = await get(transfer, admin, { browser, status: pendingStatus });
+        if (pendingStatus === 200) assert.deepEqual(result, pending(transfer));
+        await get(transfer, owner, { browser, status: 403 });
+        for (const action of ["approve", "reject"])
+          await post(transfer, action, valid, admin, { browser, status: 503 });
+      }
+    } finally {
+      sql(`ALTER TABLE ${table} ${column ? `RENAME COLUMN qa_paused TO ${column}` : `ENABLE ${trigger}`};`);
+    }
+    assert.deepEqual(stored(), initialState);
+    assert.deepEqual(await get(transfer), pending(transfer));
+    await send("health");
+  }
   for (const [mode, signature] of [
     ["revoke", writer], ["rename", writer], ["rename", nested], ["rename", version],
     ["revoke", receipt], ["rename", receipt],

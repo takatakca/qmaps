@@ -54,7 +54,7 @@ export async function verifyOwnerTransferInitiation({
   const businessOwner = () => sql("SELECT owner_user_id FROM public.businesses WHERE id=:'place';").trim();
   const pendingCount = (id) => sql(`SELECT count(*) FROM public.business_owner_transfer_requests
     WHERE business_id=:'id' AND status='pending';`, { id }).trim();
-  const queue = () => send(bound(path, admin), { member: admin });
+  const queue = (browser = true) => send(bound(path, admin), { member: admin, browser });
   assert.equal(businessOwner(), owner.user_id);
   if (baseline) {
     await create(input, admin, { status: 404 });
@@ -208,6 +208,35 @@ export async function verifyOwnerTransferInitiation({
   }
   console.log("Transfer intake recovery: 6 creations stopped before dispatch, first receipt and owner preserved.");
 
+  const requests = "public.business_owner_transfer_requests";
+  const initiations = "qmaps_private.owner_transfer_initiations";
+  for (const [table, column] of [
+    [initiations, "actor_user_id"], [requests, "created_at"], [requests, "updated_at"],
+    ["qmaps_private.owner_transfer_decisions", "transfer_id"], [requests, null],
+  ]) {
+    const trigger = "TRIGGER trg_validate_transfer_request_status";
+    sql(`ALTER TABLE ${table} ${column ? `RENAME COLUMN ${column} TO qa_paused` : `DISABLE ${trigger}`};`);
+    try {
+      assert.equal(await available(), false);
+      for (const browser of [true, false]) {
+        await send("health", { browser, privateCache: false, status: 503 });
+        await create({ ...input, placeId: competing, requestId: randomUUID() }, admin, { browser, status: 503 });
+        if (table === initiations) {
+          await exactRead(input.requestId, admin, { browser, status: 503 });
+          await exactRead(input.requestId, owner, { browser, status: 403 });
+          assert.deepEqual((await queue(browser)).find(row => row.id === creation.id), listed);
+        } else {
+          assert.deepEqual(await exactRead(input.requestId, admin, { browser }), creation);
+        }
+      }
+    } finally {
+      sql(`ALTER TABLE ${table} ${column ? `RENAME COLUMN qa_paused TO ${column}` : `ENABLE ${trigger}`};`);
+    }
+    assert.equal(pendingCount(competing), "0");
+    assert.equal(businessOwner(), owner.user_id);
+    assert.deepEqual(await exactRead(), creation);
+  }
+
   const attempts = [admin, otherAdmin].map(member => ({ member,
     body: { ...input, requestId: randomUUID(), placeId: competing, reason: null },
   }));
@@ -229,6 +258,15 @@ export async function verifyOwnerTransferInitiation({
   assert.equal(decision.id, creation.id);
   assert.equal(decision.status, "approved");
   // An archived decision does not need the live queue to answer.
+  sql(`ALTER TABLE ${requests} RENAME COLUMN status TO qa_paused;`);
+  try {
+    for (const browser of [true, false]) {
+      assert.deepEqual(await send(bound(`${path}/${creation.id}`, otherAdmin), { member: otherAdmin, browser }), decision);
+      await send(bound(`${path}/${winnerReceipt.id}`, otherAdmin), { member: otherAdmin, browser, status: 503 });
+    }
+  } finally {
+    sql(`ALTER TABLE ${requests} RENAME COLUMN qa_paused TO status;`);
+  }
   sql("ALTER TABLE public.business_owner_transfer_requests RENAME TO qa_archived_queue;");
   try {
     assert.deepEqual(await send(bound(`${path}/${creation.id}`, otherAdmin), { member: otherAdmin }), decision);
