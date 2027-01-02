@@ -8,18 +8,21 @@ import { Button } from "@/components/ui/button";
 import { directoryPreferenceKey } from "@/hooks/useRecommendedBusinesses";
 import { currentDirectoryAccount, directoryAccountKey } from "@/hooks/useDirectoryAccount";
 import { ownedListingUrl, ownedRecentDirectoryUrl } from "@/lib/ownedRoutes";
-import { recentDirectory, recentPlaceLimit, type HistoryTarget } from "@/lib/recentDirectory";
+import { recentDirectory, recentPlaceLimit, type HistoryPlace, type HistoryTarget } from "@/lib/recentDirectory";
 import { ownedApi, QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
 
 const historyKey = ["qmaps-recent-directory"] as const;
-type Dismissal = HistoryTarget & { phase: "confirm" | "saving" | "verify" | "notSent" | "notApplied" };
+type Dismissal = HistoryTarget & (
+  | { phase: "confirm"; selected: HistoryPlace }
+  | { phase: "saving" | "verify" | "notSent" | "notApplied" }
+);
 
 export default function RecentDirectory({ standalone = false, footer }: { standalone?: boolean; footer?: ReactNode }) {
   const cache = useQueryClient();
   const [holdingRecovery, setHoldingRecovery] = useState(false);
   const [dismissal, setDismissal] = useState<Dismissal | null>(null);
-  const active = useRef<AbortController | null>(null);
-  useLayoutEffect(() => () => { active.current?.abort(); }, []);
+  const active = useRef<{ controller: AbortController; sent: boolean } | null>(null);
+  useLayoutEffect(() => () => { active.current?.controller.abort(); }, []);
   const history = useQuery({
     queryKey: historyKey,
     queryFn: ({ signal }) => withOwnedRequestDeadline(signal, bounded => recentDirectory(bounded, dismissal)),
@@ -35,6 +38,13 @@ export default function RecentDirectory({ standalone = false, footer }: { standa
     if (holdingRecovery) return;
     const refresh = (resuming: boolean) => {
       if (!resuming || !focusManager.isFocused()) return;
+      // An account check started before this refresh must not send a late PUT.
+      // Once sent, keep the original request and its receipt verification alive.
+      if (active.current && !active.current.sent) {
+        active.current.controller.abort();
+        active.current = null;
+        setDismissal(previous => previous?.phase === "saving" ? { ...previous, phase: "notSent" } : previous);
+      }
       // Automatic refetches can reuse a final identity check from the previous
       // session. Cancel only running reads. Paused reads have not started yet.
       void cache.cancelQueries({ queryKey: historyKey, exact: true, fetchStatus: "fetching" });
@@ -49,23 +59,30 @@ export default function RecentDirectory({ standalone = false, footer }: { standa
   const action = dismissal?.account === account ? dismissal : null;
   useLayoutEffect(() => {
     if (dismissal && dismissal.account !== account) {
-      active.current?.abort();
+      active.current?.controller.abort();
       active.current = null;
       setDismissal(null);
+    } else if (dismissal?.phase === "confirm") {
+      const current = history.data?.places.find(place => place.id === dismissal.id);
+      const { name, city, address } = dismissal.selected;
+      if (!current || current.name !== name || current.city !== city || current.address !== address) setDismissal(null);
     }
-  }, [account, dismissal]);
+  }, [account, dismissal, history.data]);
 
   async function confirmDismissal() {
     if (!action || action.phase !== "confirm" || active.current || !history.isSuccess || history.isFetching) return;
     const controller = new AbortController();
     const { signal } = controller;
-    active.current = controller;
-    setDismissal({ ...action, phase: "saving" });
+    const request = { controller, sent: false };
+    active.current = request;
+    const target = { account: action.account, id: action.id };
+    setDismissal({ ...target, phase: "saving" });
     let phase: Dismissal["phase"] = "notSent";
     try {
       // Another tab can change the cookie after this page was rendered.
       const current = await withOwnedRequestDeadline(signal, currentDirectoryAccount);
       if (signal.aborted || current !== action.account || !onlineManager.isOnline()) return;
+      request.sent = true;
       phase = "verify";
       await withOwnedRequestDeadline(signal, bounded => ownedApi(
         "me/directory-preferences/" + encodeURIComponent(action.id), "PUT",
@@ -81,13 +98,13 @@ export default function RecentDirectory({ standalone = false, footer }: { standa
       if (phase !== "notSent") void cache.invalidateQueries({ queryKey: [...directoryPreferenceKey, action.account], exact: true });
       if (!signal.aborted) {
         await history.refetch();
-        if (!signal.aborted && active.current === controller) setDismissal({ ...action, phase });
+        if (!signal.aborted && active.current === request) setDismissal({ ...target, phase });
       }
-      if (active.current === controller) active.current = null;
+      if (active.current === request) active.current = null;
     }
   }
 
-  const verified = history.isSuccess && (action?.phase === "verify" || action?.phase === "notApplied") &&
+  const verified = history.isSuccess && (action?.phase === "verify" || action?.phase === "notApplied" || action?.phase === "notSent") &&
     history.data.confirmedDismissal === action.id;
   const receipt = verified && <p role="status">Fiche masquée de votre historique et de vos recommandations.</p>;
   const uncertain = action?.phase === "verify" && !verified;
@@ -130,7 +147,7 @@ export default function RecentDirectory({ standalone = false, footer }: { standa
           ) : (
             <>
               {receipt}
-              {action?.phase === "notSent" && <p role="alert">Le retrait n’a pas été envoyé. Vérifiez votre connexion.</p>}
+              {action?.phase === "notSent" && !verified && <p role="alert">Le retrait n’a pas été envoyé. Vérifiez la fiche avant de réessayer.</p>}
               {action?.phase === "notApplied" && !verified && (
                 <p role="alert">Enregistrement indisponible. Réessayez dans quelques instants.</p>
               )}
@@ -163,7 +180,7 @@ export default function RecentDirectory({ standalone = false, footer }: { standa
                         </div>
                       ) : (
                         <Button variant="ghost" disabled={uncertain} aria-label={`Masquer ${place.name}`}
-                          onClick={() => setDismissal({ account: history.data.account, id: place.id, phase: "confirm" })}>
+                          onClick={() => setDismissal({ account: history.data.account, id: place.id, phase: "confirm", selected: place })}>
                           Masquer
                         </Button>
                       )}

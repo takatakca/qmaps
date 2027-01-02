@@ -697,6 +697,97 @@ describe("retrait depuis l’historique autonome", () => {
   const unavailable = "Enregistrement indisponible. Réessayez dans quelques instants.";
   const notAttempted = { code: "directory_preference_not_attempted", error: unavailable };
   const rolledBack = { code: "directory_preference_rolled_back", error: unavailable };
+  it.each(["nom", "ville", "adresse", "disparition", "identique"])(
+    "lie la confirmation aux informations relues au retour sur l’onglet (%s)", async change => {
+      notifyManager.setNotifyFunction(callback => { act(callback); });
+      let updated = false;
+      let missing = false;
+      const request = mockFetch(path => {
+        if (path === prefix + "me") return userResponse(accountA);
+        if (path === preferencePath + "?account=" + accountA) return Response.json(missing ? [] : [row(1)]);
+        if (path === placePath + place(1)) return Response.json({
+          id: place(1), name: updated && change === "nom" ? "Café du lac" : "Café du parc",
+          city: updated && change === "ville" ? "Laval" : "Montréal",
+          address: updated && change === "adresse" ? "Rue du port" : "Rue des Pins",
+        });
+        throw new Error("Requête inattendue");
+      });
+      await show();
+      const resume = async () => {
+        await act(async () => { focusManager.setFocused(false); focusManager.setFocused(true); });
+        await vi.waitFor(() => expect(cache.isFetching()).toBe(0));
+      };
+      if (change === "disparition") {
+        missing = true;
+        await resume();
+        await waitForText("Aucune consultation à afficher");
+        missing = false;
+      }
+      updated = true;
+      await resume();
+      const name = change === "nom" ? "Café du lac" : "Café du parc";
+      if (change === "adresse") await waitForText("Rue du port");
+      if (change === "ville") await waitForText("Laval");
+      await waitForText(name);
+      if (change === "identique") expect(button("Confirmer le retrait")).toBeEnabled();
+      else {
+        expect(button("Confirmer le retrait")).toBeUndefined();
+        expect(button("Masquer")).toHaveAccessibleName("Masquer " + name);
+        await click("Masquer");
+        expect(button("Confirmer le retrait")).toBeEnabled();
+      }
+      expect(request.mock.calls.some(([, options]) => options?.method === "PUT")).toBe(false);
+    },
+  );
+
+  it.each(["retrait ailleurs", "nouveau nom", "PUT en cours"])(
+    "ne rejoue pas un retrait lors de la reprise du même compte (%s)", async scenario => {
+      notifyManager.setNotifyFunction(callback => { act(callback); });
+      let resuming = false;
+      let release: ((response: Response) => void) | undefined;
+      let held: AbortSignal | null | undefined;
+      let sent = 0;
+      const hold = (options?: RequestInit) => {
+        held = options?.signal;
+        return new Promise<Response>(resolve => { release = resolve; });
+      };
+      mockFetch((path, options) => {
+        if (path === prefix + "me") {
+          if (resuming && scenario !== "PUT en cours" && !release) return hold(options);
+          return userResponse(accountA);
+        }
+        if (path === preferencePath + "?account=" + accountA)
+          return Response.json(sent || (resuming && scenario === "retrait ailleurs") ? [dismissed] : [row(1)]);
+        if (path === placePath + place(1)) return detail(place(1), resuming ? "Café du lac" : "Café du parc");
+        if (path === write && options?.method === "PUT") {
+          sent++;
+          if (scenario === "PUT en cours") return hold(options);
+          return new Response(null, { status: 204 });
+        }
+        throw new Error("Requête inattendue");
+      });
+      await show();
+      resuming = true;
+      await click("Confirmer le retrait");
+      expect(release).toBeDefined();
+      await act(async () => { focusManager.setFocused(false); focusManager.setFocused(true); });
+      await vi.waitFor(() => expect(cache.isFetching()).toBe(0));
+      const writing = scenario === "PUT en cours";
+      await act(async () => release?.(writing ? new Response(null, { status: 204 }) : userResponse(accountA)));
+      expect(sent).toBe(writing ? 1 : 0);
+      expect(held?.aborted).toBe(!writing);
+      if (scenario === "nouveau nom") {
+        await waitForText("Café du lac");
+        expect(host).not.toHaveTextContent(success);
+        expect(button("Confirmer le retrait")).toBeUndefined();
+        await click("Masquer");
+        await click("Confirmer le retrait");
+        expect(sent).toBe(1);
+      }
+      await waitForText(success);
+      expect(host).not.toHaveTextContent("Le retrait n’a pas été envoyé");
+    },
+  );
 
   it.each([notAttempted, rolledBack].flatMap(refusal =>
     ["lecture réussie", "lecture interrompue", "autre fenêtre", "compte changé"].map(scenario => ({ refusal, scenario })),

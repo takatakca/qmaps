@@ -3,7 +3,7 @@ import { hasConfirmedDismissal, type DirectoryPreferenceRow } from "@/lib/direct
 import { exampleListingTitle } from "@/lib/exampleListing";
 import { ownedApi, QmapsRequestError, type QmapsPlace } from "@/lib/ownedApi";
 
-type HistoryPlace = Pick<QmapsPlace, "id" | "name" | "city" | "address">;
+export type HistoryPlace = Pick<QmapsPlace, "id" | "name" | "city" | "address">;
 export type HistoryTarget = { account: string; id: string };
 type History = { account: string; places: HistoryPlace[]; confirmedDismissal?: string; detailsUnavailable?: boolean } | null;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
