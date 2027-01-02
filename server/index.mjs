@@ -67,7 +67,18 @@ const placeRoute = new RegExp(
 const ownerReplyRoute = new RegExp("^/v1/places/(" + uuid + ")/reviews/(" + uuid + ")/reply$", "i");
 const ownerReviewsRoute = new RegExp("^/v1/places/(" + uuid + ")/owner-reviews$", "i");
 const ownReviewRoute = new RegExp("^/v1/places/(" + uuid + ")/reviews/mine$", "i");
-const ownClaimHistoryReady = `
+// Definer functions may be restored before their table or optional fields.
+// Inspect the catalogue without requiring direct access to claim data.
+const claimStoreReady = `EXISTS (
+  SELECT 1 FROM pg_catalog.pg_class
+  WHERE oid=to_regclass('public.business_claim_requests') AND relkind='r')`;
+const claimFieldReady = (name, type) => `EXISTS (
+  SELECT 1 FROM pg_catalog.pg_attribute
+  WHERE attrelid=to_regclass('public.business_claim_requests') AND attnum>0 AND NOT attisdropped
+    AND attname='${name}' AND atttypid='${type}'::regtype)`;
+const claimSubmissionField = claimFieldReady("submission_id", "uuid");
+const claimReasonField = claimFieldReady("applicant_rejection_code", "text");
+const ownClaimHistoryReady = `${claimStoreReady} AND
   has_function_privilege('authenticated',to_regprocedure('public.qmaps_own_place_claim_history(uuid)'),'EXECUTE') IS TRUE`;
 const ownReviewHistoryReady = `
   has_function_privilege('authenticated',to_regprocedure('public.qmaps_own_review_history()'),'EXECUTE') IS TRUE`;
@@ -130,28 +141,31 @@ const consoleClaimRoute = new RegExp(
 );
 const claimStateReady = `has_function_privilege('authenticated',
   to_regprocedure('public.qmaps_place_claim_state(uuid)'),'EXECUTE') IS TRUE`;
-const claimSubmissionReceiptReady = `has_function_privilege('authenticated',
+const claimSubmissionReceiptReady = `${claimSubmissionField} AND has_function_privilege('authenticated',
   to_regprocedure('public.qmaps_read_place_claim_submission(uuid,uuid)'),'EXECUTE') IS TRUE`;
-const claimSubmissionReady = `has_function_privilege('authenticated',
+const claimSubmissionReady = `${claimSubmissionField} AND has_function_privilege('authenticated',
   to_regprocedure('public.qmaps_submit_place_claim_with_receipt(uuid,text,text,text,uuid)'),'EXECUTE') IS TRUE`;
 const legacyClaimSubmissionReady = `has_function_privilege('authenticated',
   to_regprocedure('public.qmaps_submit_place_claim(uuid,text,text,text)'),'EXECUTE') IS TRUE`;
-const applicantClaimRejectionCodeReady = `has_function_privilege('authenticated',
+// Even with a NULL request ID, both optional applicant readers resolve
+// submission_id. The admin reason reader only needs the reason column.
+const claimReasonStore = `${claimSubmissionField} AND ${claimReasonField}`;
+const applicantClaimRejectionCodeReady = `${claimReasonStore} AND has_function_privilege('authenticated',
   to_regprocedure('public.qmaps_applicant_claim_rejection_code(uuid,uuid)'),'EXECUTE') IS TRUE`;
-const adminClaimRejectionCodeReady = `has_function_privilege('authenticated',
+const adminClaimRejectionCodeReady = `${claimReasonField} AND has_function_privilege('authenticated',
   to_regprocedure('public.qmaps_admin_claim_rejection_code(uuid)'),'EXECUTE') IS TRUE`;
 const claimRejectionReady = `(${applicantClaimRejectionCodeReady}) AND (${adminClaimRejectionCodeReady})
   AND has_function_privilege('authenticated',
     to_regprocedure('public.qmaps_reject_place_claim_with_code(uuid,text)'),'EXECUTE') IS TRUE`;
-const claimQueueReady = `
+const claimQueueReady = `${claimStoreReady} AND
   has_function_privilege('authenticated',to_regprocedure('public.qmaps_reviewable_place_claims(uuid)'),'EXECUTE') IS TRUE`;
 const claimDecisionReady = `has_function_privilege('authenticated',
   to_regprocedure('public.qmaps_decide_reviewed_place_claim(uuid,text,text,text)'),'EXECUTE') IS TRUE`;
-const claimDecisionReceiptReady = `
+const claimDecisionReceiptReady = `${claimStoreReady} AND
   has_function_privilege('authenticated',to_regprocedure('public.qmaps_read_place_claim_decision(uuid)'),'EXECUTE') IS TRUE`;
 const claimDecisionHistoryReady = `
   has_function_privilege('authenticated',to_regprocedure('public.qmaps_recent_place_claim_decisions()'),'EXECUTE') IS TRUE`;
-const claimWithdrawalContextReady = `has_function_privilege('authenticated',
+const claimWithdrawalContextReady = `${claimSubmissionField} AND has_function_privilege('authenticated',
   to_regprocedure('public.qmaps_applicant_claim_withdrawal_context(uuid,uuid)'),'EXECUTE') IS TRUE`;
 const claimWithdrawalReceiptReady = `has_function_privilege('authenticated',
   to_regprocedure('public.qmaps_read_place_claim_withdrawal(uuid,uuid)'),'EXECUTE') IS TRUE`;
@@ -534,7 +548,7 @@ async function applicantClaimCapabilities(db, required, includeDetails) {
       (${applicantClaimRejectionCodeReady}) AS "includeRejectionCode",
       (${claimWithdrawalContextReady}) AS "includeWithdrawal",
       (${claimWithdrawalReady}) AS "canWithdraw"` : "";
-  const { rows: [capabilities] } = await db.query(`SELECT (${required}) AS available${details}`);
+  const { rows: [capabilities] } = await db.query(`SELECT ${claimStoreReady} AND (${required}) AS available${details}`);
   if (!capabilities.available) throw new ApiError(503, "Service de revendication temporairement indisponible");
   return includeDetails ? capabilities : undefined;
 }
@@ -1372,9 +1386,13 @@ async function route(req, res) {
     const result = await scoped(viewer, async db => {
       const readiness = write ? claimWithdrawalReady :
         subject.requestId ? linkedClaimWithdrawalReady : claimWithdrawalReceiptReady;
-      const { rows: [capability] } = await db.query(`SELECT (${readiness}) AS available`);
-      if (!capability.available) {
+      const storage = subject.requestId ? claimSubmissionField : claimStoreReady;
+      const { rows: [capability] } = await db.query(
+        `SELECT (${readiness}) AS available, (${storage}) AS "storageReady"`,
+      );
+      if (!capability.available || !capability.storageReady) {
         if (write) return null;
+        if (!capability.storageReady) throw new ApiError(503, "Lecture du retrait temporairement indisponible");
         throw new ApiError(404, "Retrait des demandes indisponible");
       }
       return claimWithdrawal(db, subject, write);
@@ -1430,9 +1448,11 @@ async function route(req, res) {
     checkExpectedAccount(url.searchParams, viewer);
     return reply(res, 200, await scoped(viewer, async db => {
       const { rows: [access] } = await db.query(
-        `SELECT public.has_role(auth.uid(),'admin') AS allowed, (${claimDecisionHistoryReady}) AS available`,
+        `SELECT public.has_role(auth.uid(),'admin') AS allowed,
+          (${claimDecisionHistoryReady}) AS available, (${claimStoreReady}) AS "storageReady"`,
       );
       if (!access.allowed) throw new ApiError(403, "Accès administrateur requis");
+      if (!access.storageReady) throw new ApiError(503, "Historique des décisions temporairement indisponible");
       if (!access.available) throw new ApiError(404, "Historique des décisions indisponible");
       return { account: viewer, items: await recentClaimDecisions(db) };
     }, { readOnly: true }));
@@ -1459,6 +1479,7 @@ async function route(req, res) {
       // calls run as the definer, so only their existence is needed here.
       const { rows: [access] } = await db.query(`
         SELECT public.has_role(auth.uid(),'admin') AS allowed,
+          (${coded ? claimReasonStore : claimStoreReady}) AS "storageReady",
           (${claimDecisionReady})
             AND to_regprocedure('public.qmaps_reviewable_place_claims(uuid)') IS NOT NULL
             AND ${coded ? "true" : "to_regprocedure('public.qmaps_decide_place_claim(uuid,text,boolean)') IS NOT NULL"} AS available,
@@ -1471,12 +1492,12 @@ async function route(req, res) {
         if (!hasExactAccount(url.searchParams, id))
           throw new ApiError(400, "Compte de gestion invalide");
         if (!Object.hasOwn(data, "rejectionCode")) throw new ApiError(400, "Motif de refus requis");
-        if (!access.reason) throw new ApiError(404, "Motif de refus indisponible");
+        if (access.storageReady && !access.reason) throw new ApiError(404, "Motif de refus indisponible");
       } else if (Object.hasOwn(data, "rejectionCode")) {
         throw new ApiError(400, "Motif de refus inattendu");
       }
       return decideClaim(db, consoleClaim[1], coded ? "reject" : decision, data.confirmed, {
-        available: access.available, rejectionCode: data.rejectionCode,
+        available: access.storageReady && access.available, rejectionCode: data.rejectionCode,
       });
     });
     if (result === null) return reply(res, 503, {
@@ -1828,7 +1849,7 @@ async function route(req, res) {
         ((${ownerTransferReady}) AND (${ownerTransferPagingReady})) AS owner_transfer_paging_available,
         ((${ownerTransferReady}) AND (${ownerTransferInitiationReady})) AS owner_transfer_create_available,
         (${claimRejectionReady}) AS claim_rejection_reason_available,
-        (${claimDecisionHistoryReady}) AS claim_decision_history_available,
+        (${claimStoreReady}) AND (${claimDecisionHistoryReady}) AS claim_decision_history_available,
         true AS photo_report_paging_available,
         (${listingReportReceiptReady}) AS listing_report_receipt_available`,
     );
