@@ -82,6 +82,12 @@ Le mode doit être explicite. `--live-qa` sans mode n’ouvre aucune session. Ut
 
 Avant de tester les revendications, utiliser le [contrôle anonyme des routes](launch-evidence.md#contrôle-reproductible-des-routes-de-revendication), qui distingue un refus invité `401` d’une route absente `404`.
 
+## Reprendre une revendication en recette isolée
+
+Interrompre la réponse après l’enregistrement du dépôt. Simuler un reçu et un statut temporairement en 404. « Actualiser le statut » doit relire le reçu de la même référence puis le statut, sans second POST. Si le dépôt a déjà été confirmé par sa référence, seule la lecture du statut est nécessaire. Un 404 initial sans envoi ne doit pas proposer de reprise.
+
+Dans un essai séparé, laisser apparaître la décision antérieure et rendre le premier reçu indisponible. Interrompre la reprise manuelle avant le serveur avec un 404 de routage, un 405, un 413 ou un 429. La saisie et la référence initiales doivent rester disponibles. Vérifier qu’aucune nouvelle requête ne part automatiquement puis que « Actualiser le statut » retrouve le dépôt par GET. Contrôler qu’une seule nouvelle demande existe en base.
+
 ## Vérifier les parcours avec écritures sur une pile jetable
 
 La CI PostgreSQL exécute [la recette isolée](../server/test/authenticated-routing-live.mjs). Elle crée quatre comptes éphémères et une fiche sur sa pile locale isolée de la production. Elle ouvre des sessions pour les trois domaines, confirme la possession et les accès, enregistre une consultation puis le retrait d’une recommandation, et vérifie la persistance et l’isolation entre deux comptes. Elle confirme les révocations et rejoue le mode client en lecture seule sans mutation.

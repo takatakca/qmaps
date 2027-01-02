@@ -1,3 +1,5 @@
+2027-01-02 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | garder la référence du dépôt après interruption de la reprise et retrouver le suivi après un 404 temporaire | six échecs reproduits puis 630 tests sur la branche et 744 sur l’assemblage, confirmer la CI sous gel VPS2
+
 2027-01-02 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | écarter la confirmation périmée et le double retrait nº 35 au retour sur l’onglet | six échecs reproduits puis 661 tests ciblés réussis, vérifier les deux onglets dans Chromium et la CI sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | conserver la saisie après annulation SQL du premier dépôt et relire le reçu après un 400 ou 503 de reprise | trois échecs reproduits puis 375 tests réussis, confirmer la CI et la reprise avec #530 sous gel VPS2

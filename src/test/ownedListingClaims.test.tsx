@@ -1324,6 +1324,82 @@ describe("claiming a QMAPS listing", () => {
     expect(attempts).toEqual([expect.stringMatching(requestUuid), attempts[0]]);
   });
 
+  it.each([404, 405, 413, 429])("garde le reçu initial disponible après une reprise interrompue (%i)", async status => {
+    const attempts: string[] = [];
+    let reads = 0;
+    const request = claimRequests((method, options) => {
+      if (method === "GET") return Response.json({ status: reads < 2 ? "rejected" : "pending" });
+      attempts.push(JSON.parse(String(options.body)).requestId);
+      if (attempts.length === 1) throw new TypeError("Réponse perdue");
+      return Response.json({ error: "Envoi indisponible" }, { status });
+    });
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+      if (url === resource + "/claim/receipt" + account + "&requestId=" + attempts[0] && options.method === "GET") {
+        if (++reads === 1) return Response.json({}, { status: 503 });
+        return Response.json({ status: "pending", requestId: attempts[0] });
+      }
+      return request(url, options);
+    });
+    await open();
+    await vi.waitFor(() => expect(button("Soumettre une nouvelle demande")).toBeEnabled());
+    await act(async () => claimForm()());
+    await vi.waitFor(() => expect(button("Reprendre l’envoi précédent")).toBeEnabled());
+    await act(async () => button("Reprendre l’envoi précédent")!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Le résultat du premier envoi reste à vérifier."));
+    expect(button("Soumettre une nouvelle demande")).toBeUndefined();
+    expect(Object.fromEntries(new FormData(host.querySelector("form")!))).toEqual(claimContact);
+    expect(reads).toBe(1);
+    expect(request.mock.calls.filter(([url]) => url === claimPath).map(([, init]) => init.method))
+      .toEqual(["GET", "POST", "GET", "POST"]);
+    await act(async () => button("Actualiser le statut")!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande est en cours de vérification"));
+    expect(reads).toBe(2);
+    expect(attempts).toEqual([expect.stringMatching(requestUuid), attempts[0]]);
+  });
+
+  it("un 404 initial sans dépôt ne propose ni reprise ni nouvel envoi", async () => {
+    const request = claimRequests(() => Response.json({ error: "Introuvable" }, { status: 404 }));
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Les demandes de gestion ne sont pas disponibles"));
+    expect(button("Actualiser le statut")).toBeUndefined();
+    expect(button("Envoyer la demande")).toBeUndefined();
+    expect(request.mock.calls.every(([, init]) => init.method === "GET")).toBe(true);
+  });
+
+  it.each([false, true])("permet de vérifier un dépôt malgré un statut momentanément en 404 (reçu %s)", async confirmed => {
+    let id = "";
+    let reads = 0;
+    let missing = true;
+    const request = claimRequests((method, options) => {
+      if (method === "GET") return id && missing ? Response.json({}, { status: 404 })
+        : Response.json({ status: id ? "pending" : "none" });
+      id = JSON.parse(String(options.body)).requestId;
+      if (!confirmed) throw new TypeError("Réponse perdue");
+      return Response.json({ status: "pending", requestId: id });
+    });
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+      if (url === resource + "/claim/receipt" + account + "&requestId=" + id && options.method === "GET") {
+        reads++;
+        if (missing) return Response.json({}, { status: 404 });
+        return Response.json({ status: "pending", requestId: id });
+      }
+      return request(url, options);
+    });
+    await open();
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    await act(async () => claimForm()());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Les demandes de gestion ne sont pas disponibles"));
+    expect(button("Envoyer la demande")).toBeUndefined();
+    expect(button("Actualiser le statut")).toBeEnabled();
+    expect(host).toHaveTextContent(confirmed ? "Le reçu QMAPS confirme" : "Ce nouvel envoi n’a pas pu être confirmé.");
+    missing = false;
+    await act(async () => button("Actualiser le statut")!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande est en cours de vérification"));
+    expect(reads).toBe(confirmed ? 0 : 2);
+    expect(request.mock.calls.filter(([, init]) => init.method === "POST")).toHaveLength(1);
+  });
+
   it("does not rotate the key when the generic rejection belongs to an older submission", async () => {
     const posts: Array<typeof claimContact & { requestId: string }> = [];
     const request = claimRequests((method, options) => {
@@ -1400,7 +1476,7 @@ describe("claiming a QMAPS listing", () => {
     ]);
   });
 
-  it.each([400, 403])("ne relit pas automatiquement une demande explicitement refusée (%d)", async code => {
+  it.each([400, 403, 404, 405, 413, 429])("ne relit pas automatiquement une demande explicitement refusée (%d)", async code => {
     const request = claimRequests(method => method === "POST"
       ? Response.json({ error: "Demande refusée pour cette fiche." }, { status: code })
       : Response.json({ status: "none" }));
@@ -1410,6 +1486,7 @@ describe("claiming a QMAPS listing", () => {
     await act(async () => claimForm()());
     await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Demande refusée pour cette fiche."));
     expect(host).not.toHaveTextContent("Votre demande est en cours de vérification");
+    expect(button("Actualiser le statut")).toBeUndefined();
     for (const [name, value] of Object.entries(claimContact))
       expect(host.querySelector(`[name="${name}"]`)).toHaveValue(value);
     expect(request.mock.calls.filter(([url]) => url === claimPath).map(([, options]) => options.method)).toEqual([

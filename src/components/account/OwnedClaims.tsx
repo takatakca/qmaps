@@ -698,6 +698,14 @@ export function OwnedClaim({ userId, place, onVerifySession, recheckListing }: {
         patch({ sessionRequired: true, error: "" });
         return;
       }
+      // A missing route, body limit or rate limit on a resubmission says
+      // nothing about the original POST. Preserve its key and wait for an
+      // explicit receipt check instead of issuing more traffic immediately.
+      if (retry && refusal && ((refusal.status === 404 && refusal.message !== claimNotFound) ||
+          [405, 413, 429].includes(refusal.status))) {
+        patch({ outcome: "unconfirmed", error: "La reprise a été interrompue. Le résultat du premier envoi reste à vérifier." });
+        return;
+      }
       // This refusal covers only the current POST. A retry with the same
       // reference may follow a committed submission whose response was lost.
       if (!retry && refusal?.status === 503 &&
@@ -737,6 +745,8 @@ export function OwnedClaim({ userId, place, onVerifySession, recheckListing }: {
     : outcome === "unconfirmed" ? unconfirmedSubmissionMessage
     : outcome === "rejected" ? "Le reçu confirme que ce nouvel envoi n’a pas été approuvé."
     : outcome === "withdrawn" ? "Le reçu confirme que ce nouvel envoi a été retiré." : null;
+  const missingStatus = missingRoute(query.error);
+  const canRecheckDelivery = missingStatus && (deliveryConfirmed || outcome === "unconfirmed");
   const withdrawalId = query.isSuccess && !sessionRequired && status === "pending" ? query.data.claimId : undefined;
   const receipt = useWithdrawalReceipt(draftKey, !!withdrawal || sessionRequired || isModerationAccessRefusal(query.error), withdrawalId);
   function resolveWithdrawal(id: string, outcome: WithdrawalResolution) {
@@ -760,10 +770,13 @@ export function OwnedClaim({ userId, place, onVerifySession, recheckListing }: {
         {!verifySession && deliveryConfirmed && <p role="status">{confirmedDeliveryMessage}</p>}
         {!isModerationAccessRefusal(query.error) && (outcome === "rejected" || outcome === "withdrawn") &&
           <p role="status">{attemptMessage(record)}</p>}
-        <p role="alert">{missingRoute(query.error) ? "Les demandes de gestion ne sont pas disponibles pour cette fiche." : query.error.message}</p>
+        {missingStatus && outcome === "unconfirmed" && <p role="status">{submissionNotice} Votre saisie est conservée.</p>}
+        <p role="alert">{missingStatus ? "Les demandes de gestion ne sont pas disponibles pour cette fiche." : query.error.message}</p>
         {verifySession ? (
           <Button variant="outline" onClick={onVerifySession} disabled={locked}>Vérifier ma connexion</Button>
-        ) : !missingRoute(query.error) && <Button variant="outline" onClick={() => void refreshStatus()} disabled={locked}>Réessayer</Button>}
+        ) : (!missingStatus || canRecheckDelivery) && <Button type="button" variant="outline" onClick={() => void refreshStatus()} disabled={locked}>
+          {canRecheckDelivery ? "Actualiser le statut" : "Réessayer"}
+        </Button>}
       </div>
       : receipt.stale && query.isFetching ? <p role="status">Vérification de votre demande…</p>
       : receipt.stale ? <div className="space-y-2">
