@@ -76,6 +76,41 @@ describe("native merchant waitlist", () => {
     expect(api.mock.calls.map(([route, method]) => [route, method])).toEqual([[getPath, "GET"], [getPath, "GET"]]);
   });
 
+  it("laisse confirmer une autre décision seulement après un refus explicite avant écriture", async () => {
+    api.mockResolvedValueOnce({ requests: [row], nextCursor: null })
+      .mockRejectedValueOnce(new QmapsRequestError(503, "Indisponible", "waitlist_decision_not_attempted"))
+      .mockResolvedValueOnce({ id, status: "declined" })
+      .mockResolvedValueOnce({ requests: [], nextCursor: null });
+    await render();
+    await open();
+    await vi.waitFor(() => expect(button("Accepter")).toBeEnabled());
+    await act(async () => button("Accepter").click());
+    expect(host).toHaveTextContent("La décision n’a pas été enregistrée.");
+    expect(button("Vérifier l’état de la demande")).toBeUndefined();
+    expect(button("Refuser")).toBeEnabled();
+    expect(api).toHaveBeenCalledTimes(2);
+    await act(async () => button("Refuser").click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("La demande a été mise à jour."));
+    expect(api.mock.calls.map(([, method, data]) => [method, data])).toEqual([
+      ["GET", undefined], ["PATCH", { from: "pending", to: "accepted" }],
+      ["PATCH", { from: "pending", to: "declined" }], ["GET", undefined],
+    ]);
+  });
+
+  it.each([[503, "other"], [500, "waitlist_decision_not_attempted"]] as const)(
+    "maintient la vérification pour un résultat incertain (%s, %s)", async (status, code) => {
+      const page = { requests: [row], nextCursor: null };
+      api.mockResolvedValueOnce(page).mockRejectedValueOnce(new QmapsRequestError(status, "Erreur", code))
+        .mockResolvedValueOnce(page);
+      await render();
+      await open();
+      await vi.waitFor(() => expect(button("Accepter")).toBeEnabled());
+      await act(async () => button("Accepter").click());
+      await vi.waitFor(() => expect(button("Vérifier l’état de la demande")).toBeEnabled());
+      expect(button("Refuser")).toBeDisabled();
+      expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PATCH", "GET"]);
+    });
+
   it("recovers a stalled transition and exact status read without sending another decision", async () => {
     vi.useFakeTimers();
     api.mockResolvedValueOnce({ requests: [{ ...row, status: "accepted" }], nextCursor: null })
@@ -242,6 +277,60 @@ describe("native merchant waitlist", () => {
     expect(api.mock.calls.map(([route, method]) => [route, method])).toEqual([
       [getPath, "GET"], [patchPath, "PATCH"], [getPath, "GET"],
     ]);
+  });
+
+  it.each([401, 403, 404, 409])("masque les demandes après un refus de lecture de la file (%s) sans rejouer la décision", async status => {
+    const page = { requests: [row], nextCursor: null };
+    api.mockResolvedValueOnce(page)
+      .mockRejectedValueOnce(status === 409 ? new QmapsRequestError(409, "Session modifiée") : new Error("Réponse perdue"))
+      .mockRejectedValueOnce(new QmapsRequestError(status, "Accès refusé"))
+      .mockRejectedValueOnce(new QmapsRequestError(503, "Lecture indisponible"))
+      .mockResolvedValueOnce(page)
+      .mockResolvedValueOnce({ id, status: "pending" });
+    await render();
+    await open();
+    await vi.waitFor(() => expect(button("Accepter")).toBeEnabled());
+    await act(async () => button("Accepter").click());
+    await vi.waitFor(() => expect(button("Recharger les demandes")).toBeEnabled());
+    for (const count of [3, 4]) {
+      expect(api).toHaveBeenCalledTimes(count);
+      expect(host.innerHTML).not.toContain(row.guest_name);
+      expect(host.querySelector("time")).toBeNull();
+      expect(button("Vérifier l’état de la demande")).toBeUndefined();
+      await act(async () => button("Recharger les demandes").click());
+      if (count === 3) await vi.waitFor(() => expect(button("Recharger les demandes")).toBeEnabled());
+    }
+    await vi.waitFor(() => expect(button("Vérifier l’état de la demande")).toBeEnabled());
+    expect(button("Accepter")).toBeDisabled();
+    await act(async () => button("Vérifier l’état de la demande").click());
+    await vi.waitFor(() => expect(button("Accepter")).toBeEnabled());
+    expect(api.mock.calls.map(([route, method]) => [route, method])).toEqual([
+      [getPath, "GET"], [patchPath, "PATCH"], [getPath, "GET"],
+      [getPath, "GET"], [getPath, "GET"], [patchPath, "GET"],
+    ]);
+  });
+
+  it("masque aussi la file si la session change pendant la vérification individuelle", async () => {
+    const page = { requests: [row, otherRow], nextCursor: null };
+    api.mockResolvedValueOnce(page)
+      .mockRejectedValueOnce(new QmapsRequestError(503, "Réponse perdue"))
+      .mockResolvedValueOnce(page)
+      .mockRejectedValueOnce(new QmapsRequestError(409, "Session modifiée"))
+      .mockResolvedValueOnce(page);
+    await render();
+    await open();
+    await vi.waitFor(() => expect(button("Accepter")).toBeEnabled());
+    await act(async () => button("Accepter").click());
+    await vi.waitFor(() => expect(button("Vérifier l’état de la demande")).toBeEnabled());
+    await act(async () => button("Vérifier l’état de la demande").click());
+    await vi.waitFor(() => expect(button("Recharger les demandes")).toBeEnabled());
+    expect(host.innerHTML).not.toContain(row.guest_name);
+    expect(host.innerHTML).not.toContain(otherRow.guest_name);
+    expect(host.querySelector("time")).toBeNull();
+    await act(async () => button("Recharger les demandes").click());
+    await vi.waitFor(() => expect(button("Vérifier l’état de la demande")).toBeEnabled());
+    expect(button("Accepter")).toBeDisabled();
+    expect(api.mock.calls.map(call => call[1])).toEqual(["GET", "PATCH", "GET", "GET", "GET"]);
   });
 
   it("refreshes after a stale status without confirming it or repeating the transition", async () => {

@@ -151,6 +151,28 @@ describe("availability of existing menu items for the verified merchant", () => 
     expect(panel()).toHaveTextContent("Disponibilité enregistrée.");
     expect(reads()).toEqual([["GET", firstPage], ["PUT", exactItem], ["GET", exactItem], ["GET", exactItem], ["PUT", exactItem]]);
   });
+  it("can reopen a verified menu if only the article disappeared during confirmation", async () => {
+    let removed = false;
+    const reads = await mount((req, url) => {
+      if (url === firstPage) return Response.json(list(removed ? [another] : [item, another]));
+      if (req.method === "PUT") {
+        removed = true;
+        return failed(503, "Réponse interrompue");
+      }
+      return failed(404, "Introuvable");
+    });
+    await review();
+    await click("Confirmer la disponibilité");
+    await vi.waitFor(() => expect(button("Relire la liste")).toBeEnabled());
+    expect(panel()).not.toHaveTextContent(item.name);
+    expect(panel()).not.toHaveTextContent(another.name);
+    expect(button("Fermer la gestion du menu")).toBeEnabled();
+    await click("Relire la liste");
+    expect(panel()).not.toHaveTextContent(item.name);
+    expect(panel()).toHaveTextContent(another.name);
+    expect(reads()).toEqual([["GET", firstPage], ["PUT", exactItem], ["GET", exactItem], ["GET", firstPage]]);
+  });
+
   it("does not reuse a newer revision with stale displayed article content", async () => {
     const fresh = { ...item, name: "Soupe du soir", revision: newer };
     let wrote = false;

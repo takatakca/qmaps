@@ -189,6 +189,39 @@ describe("merchant portal independent reviews", () => {
       url === scoped(base + "/owner-reviews") + "&review=" + review && req.method === "GET")).toBe(true);
   });
 
+  it.each([
+    { published: reply, expectedEditor: reply, confirmed: true },
+    { published: "Réponse envoyée ailleurs", expectedEditor: "Réponse envoyée ailleurs", confirmed: false },
+    { published: "Réponse initiale", expectedEditor: reply, confirmed: false },
+  ])("shows the full updated review and preserves unrelated drafts after an uncertain reply ($published)", async ({
+    published, expectedEditor, confirmed,
+  }) => {
+    const list = scoped("places/" + first + "/owner-reviews");
+    const exact = list + "&review=" + review;
+    const initial = { ...row, body: "Avis initial", owner_reply: "Réponse initiale" };
+    const other = { ...row, id: second, body: "Autre avis" };
+    const updated = { ...row, body: "Avis révisé", rating: 3, author: "Auteur renommé", owner_reply: published };
+    const fetcher = await open(route(first), (url, req) => {
+      if (url === list) return page([initial, other]);
+      if (req.method === "PUT") return Response.json({ error: "Indisponible" }, { status: 503 });
+      if (url === exact) return page([updated]);
+    });
+    await findText(initial.body);
+    const editors = () => host.querySelectorAll<HTMLTextAreaElement>("textarea[name=reply]");
+    await typeReply(editors()[1], "Brouillon voisin");
+    await typeReply(editors()[0], reply);
+    await click(byRole("button", "Publier la réponse")!);
+    await findText(confirmed ? "Réponse publiée" : "La modification de l’avis n’a pas été confirmée.");
+    expect.soft(byText(updated.body)).toBeInTheDocument();
+    expect.soft(byText(initial.body)).toBeUndefined();
+    expect.soft(byText("Auteur renommé · 3/5")).toBeInTheDocument();
+    expect(byText("Réponse du commerce · " + published)).toBeInTheDocument();
+    expect(editors()[0]).toHaveValue(expectedEditor);
+    expect(editors()[1]).toHaveValue("Brouillon voisin");
+    expect(fetcher.mock.calls.filter(([, req]) => req.method === "PUT")).toHaveLength(1);
+    expect(fetcher.mock.calls.filter(([url]) => url === exact)).toHaveLength(1);
+  });
+
   it.each(["  Réponse inachevée  ", ""])("restores an unsent reply across pages, including an empty edit (%j)", async draft => {
     const list = scoped("places/" + first + "/owner-reviews");
     let published = "Réponse précédente";

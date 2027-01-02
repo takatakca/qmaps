@@ -86,7 +86,9 @@ function ItemCopy({ item }: { item: Item }) {
   </div>;
 }
 
-export default function OwnedMenuAvailability({ viewer, place, disabled, canEditDraft }: { viewer: string; place: string; disabled: boolean; canEditDraft: boolean }) {
+export default function OwnedMenuAvailability({ viewer, place, disabled, canEditDraft, onManagementMissing }: {
+  viewer: string; place: string; disabled: boolean; canEditDraft: boolean; onManagementMissing: () => Promise<boolean>;
+}) {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
@@ -109,6 +111,14 @@ export default function OwnedMenuAvailability({ viewer, place, disabled, canEdit
     setNotice(null);
   }
 
+  function missing() {
+    // A missing article is not proof of a transfer. Drop stale rows and recheck the merchant catalogue.
+    setMenu(null);
+    setAwaiting(null);
+    setNotice({ ok: false, message: "Le menu ou cet article n’est pas disponible pour cette fiche." });
+    void onManagementMissing();
+  }
+
   function run(task: (signal: AbortSignal) => Promise<void>) {
     if (work.current || disabled) return;
     const controller = new AbortController();
@@ -118,8 +128,8 @@ export default function OwnedMenuAvailability({ viewer, place, disabled, canEdit
     void task(controller.signal).catch(error => {
       if (controller.signal.aborted) return;
       if (isRefused(error)) refuse();
-      else setNotice({ ok: false, message: error instanceof QmapsRequestError && error.status === 404
-        ? "Le menu privé n’est pas disponible pour cette fiche." : "Impossible de vérifier le menu de cette fiche." });
+      else if (error instanceof QmapsRequestError && error.status === 404) missing();
+      else setNotice({ ok: false, message: "Impossible de vérifier le menu de cette fiche." });
     }).finally(() => {
       if (work.current === controller) { work.current = null; setBusy(false); }
     });
@@ -166,6 +176,7 @@ export default function OwnedMenuAvailability({ viewer, place, disabled, canEdit
     } catch (error) {
       if (signal.aborted) return;
       if (isRefused(error)) refuse();
+      else if (error instanceof QmapsRequestError && error.status === 404) missing();
       else setNotice({ ok: false, message: unavailable });
     }
   }
@@ -192,8 +203,8 @@ export default function OwnedMenuAvailability({ viewer, place, disabled, canEdit
             await reconcile(stale, signal);
             return;
           }
-          if ([400, 403, 404, 422].includes(error.status)) {
-            if (error.status === 404) setRefreshNeeded(true);
+          if (error.status === 404) return missing();
+          if ([400, 403, 422].includes(error.status)) {
             setNotice({ ok: false, message: error.message });
             return;
           }
@@ -227,7 +238,7 @@ export default function OwnedMenuAvailability({ viewer, place, disabled, canEdit
       <p role="alert">Vérifiez votre connexion avant de relire ce menu privé.</p>
       <Button type="button" variant="outline" disabled={busy || disabled} onClick={verifySession}>Vérifier ma connexion</Button>
     </div> : editing && canEditDraft ? <OwnedMenuDraftEditor key={editing} itemId={editing} viewer={viewer} place={place}
-      disabled={disabled} onClose={() => { setMenu(null); setEditing(null); setRefreshNeeded(true); }} />
+      disabled={disabled} onManagementMissing={onManagementMissing} onClose={() => { setMenu(null); setEditing(null); setRefreshNeeded(true); }} />
       : review ? <div className="space-y-2" role="group" aria-label="Vérifier la disponibilité de l’article">
       <ItemCopy item={review.item} />
       <p>Disponibilité actuelle · {label(review.item.isAvailable)}</p>

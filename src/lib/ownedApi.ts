@@ -4,6 +4,7 @@ export class QmapsRequestError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly code?: string,
   ) {
     super(message);
   }
@@ -109,6 +110,8 @@ async function parseOwnedResponse<T>(response: Response, successStatus?: number)
     throw new QmapsRequestError(
       response.status,
       detail?.error || "Le service QMAPS est indisponible.",
+      typeof detail?.code === "string" && typeof detail.error === "string" && detail.error.trim() &&
+        Object.keys(detail).length === 2 ? detail.code : undefined,
     );
   }
   if (successStatus !== undefined && response.status !== successStatus)

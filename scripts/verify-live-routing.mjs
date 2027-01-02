@@ -32,9 +32,19 @@ const guestGet = (url, request, accept) => request(url, {
   headers: { Accept: accept, "Cache-Control": "no-cache" },
 });
 
+// An unread body can already be in error. Cleanup must not hide the HTTP
+// response or the size limit that caused us to stop reading.
+async function discard(stream) {
+  try {
+    await stream?.cancel();
+  } catch {
+    // Keep the original diagnostic and omit any transport details.
+  }
+}
+
 async function readBounded(response, limit) {
   if (Number(response.headers.get("content-length")) > limit) {
-    await response.body?.cancel();
+    await discard(response.body);
     return null;
   }
   if (!response.body) return Buffer.alloc(0);
@@ -47,7 +57,7 @@ async function readBounded(response, limit) {
       if (done) break;
       size += value.byteLength;
       if (size > limit) {
-        await reader.cancel();
+        await discard(reader);
         return null;
       }
       chunks.push(value);
@@ -59,19 +69,27 @@ async function readBounded(response, limit) {
 }
 
 async function readJson(url, status, request, maxBytes) {
+  let response;
   try {
-    const response = await guestGet(url, request, "application/json");
-    const type = responseType(response);
-    if (response.status !== status || type !== "application/json") {
-      await response.body?.cancel();
-      return { error: `HTTP ${response.status}, ${type || "type absent"} (attendu HTTP ${status} JSON)` };
-    }
-    const cacheControl = response.headers.get("cache-control");
+    response = await guestGet(url, request, "application/json");
+  } catch {
+    return { error: "Aucune réponse HTTP reçue" };
+  }
+  const type = responseType(response);
+  const received = `HTTP ${response.status}, ${type || "type absent"}`;
+  if (response.status !== status || type !== "application/json") {
+    await discard(response.body);
+    return { error: `${received} (attendu HTTP ${status} JSON)` };
+  }
+  const cacheControl = response.headers.get("cache-control");
+  try {
     if (maxBytes === undefined) return { body: await response.json(), cacheControl };
     const bytes = await readBounded(response, maxBytes);
-    return bytes === null ? { error: "Le corps dépasse la taille attendue" } : { body: JSON.parse(bytes.toString("utf8")), cacheControl };
-  } catch {
-    return { error: "La requête ou la lecture du JSON a échoué" };
+    if (bytes === null) return { error: `${received} — Le corps dépasse la taille attendue` };
+    return { body: JSON.parse(bytes.toString("utf8")), cacheControl };
+  } catch (error) {
+    const reason = error?.name === "SyntaxError" ? "JSON invalide" : "Lecture du JSON impossible";
+    return { error: `${received} — ${reason}` };
   }
 }
 
@@ -213,7 +231,7 @@ export async function verifyPublicMedia(placeId, photoId, request = fetch) {
       const response = await guestGet(base + `/photos/${photo}`, request, "image/png, image/jpeg");
       const type = responseType(response);
       if (response.status !== 200 || !["image/png", "image/jpeg"].includes(type)) {
-        await response.body?.cancel();
+        await discard(response.body);
         return { url, error: `Photo — HTTP ${response.status}, ${type || "type absent"} (attendu HTTP 200 PNG ou JPEG)` };
       }
       const bytes = await readBounded(response, 3 * 1024 * 1024);
@@ -279,7 +297,7 @@ async function readWebText(url, request, types, limit) {
     const response = await guestGet(url, request, types.join(", "));
     const type = responseType(response);
     if (response.status !== 200 || !types.includes(type)) {
-      await response.body?.cancel();
+      await discard(response.body);
       return { error: `HTTP ${response.status}, ${type || "type absent"} (attendu HTTP 200 ${types[0]})` };
     }
     const bytes = await readBounded(response, limit);
@@ -327,6 +345,12 @@ async function verifyWebAssets(origin, request) {
 
 // Read public code, without executing it or assuming an authenticated route.
 export async function verifyWebRelease(expectedSha, request = fetch) {
+  return verifyWebAndRoutes(expectedSha, request, async () => []);
+}
+
+// A slow API response may outlive the last asset fetch. Only sample the final
+// Web revision after both have finished, without adding extra manifest reads.
+async function verifyWebAndRoutes(expectedSha, request, checkRoutes) {
   if (typeof expectedSha !== "string" || !fullGitSha.test(expectedSha))
     throw new TypeError("Un SHA Git Web complet de 40 caractères hexadécimaux minuscules est requis.");
   const releases = phase => Promise.all(publicOrigins.map(async origin => {
@@ -339,8 +363,12 @@ export async function verifyWebRelease(expectedSha, request = fetch) {
         : "Le JSON ne prouve pas la révision Web QMAPS") };
   }));
   const before = await releases("avant les fichiers Web");
-  if (before.some(row => row.error)) return before;
-  const sites = await Promise.all(publicOrigins.map(origin => verifyWebAssets(origin, request)));
+  // Even on a Web mismatch, keep diagnosing the independently deployed API.
+  if (before.some(row => row.error)) return [...before, ...await checkRoutes()];
+  const [sites, routes] = await Promise.all([
+    Promise.all(publicOrigins.map(origin => verifyWebAssets(origin, request))),
+    checkRoutes(),
+  ]);
   const [primary, mirror] = sites.map(rows => rows.filter(row => row.identity));
   const primaryIdentities = new Map(primary.map(asset => [asset.key, asset.identity]));
   for (const asset of mirror) {
@@ -348,7 +376,7 @@ export async function verifyWebRelease(expectedSha, request = fetch) {
       asset.error = "Les fichiers JavaScript servis par les deux domaines sont différents";
   }
   const assets = sites.flat().map(({ url, error }) => ({ url, error }));
-  return [...before, ...assets, ...await releases("après les fichiers Web")];
+  return [...before, ...assets, ...routes, ...await releases("après les fichiers Web")];
 }
 
 export async function verifyApiRelease(expectedSha, request = fetch) {
@@ -430,7 +458,7 @@ export async function runCli(args, request = fetch) {
   // A manifest fetched alongside the route probes can still show the previous
   // replica even if the release changed during the observations.
   const before = sha === undefined ? [] : await readRelease("avant les contrôles");
-  const routes = (await Promise.all([
+  const checkRoutes = async () => (await Promise.all([
     verifyLiveRouting(request),
     // The independent native API can serve its image manifest before PostgreSQL
     // is ready. Its readiness must be inside the same exact-SHA observation.
@@ -445,8 +473,8 @@ export async function runCli(args, request = fetch) {
     ownerReviewsPlace === undefined ? [] : verifyOwnerReviewsRouting(ownerReviewsPlace, request),
     ownershipConsole ? verifyOwnershipConsole(request) : [],
     media ? verifyPublicMedia(mediaPlace, mediaPhoto, request) : [],
-    webSha === undefined ? [] : verifyWebRelease(webSha, request),
   ])).flat();
+  const routes = webSha === undefined ? await checkRoutes() : await verifyWebAndRoutes(webSha, request, checkRoutes);
   const after = sha === undefined ? [] : await readRelease("après les contrôles");
   return [...before, ...routes, ...after];
 }

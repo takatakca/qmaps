@@ -83,6 +83,16 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
     { ...valid, expected: { ...ids, approved: true } }, { ...valid, expected: undefined },
   ]) await post(transfer, "approve", data, admin, { status: 400 });
 
+  // The successor already has a claim on this listing. Its historical
+  // outcome cannot establish or revoke ownership.
+  async function checkSuccessorHistory(manages) {
+    const history = await send(bound("me/claims", successor), { member: successor });
+    const item = history.items.find(row => row.placeId === place.id);
+    assert.ok(item);
+    assert.equal(item.managementAvailable, manages ? true : undefined);
+  }
+  await checkSuccessorHistory(false);
+
   // Transferring must not relax the established no-overwrite claim action.
   await send(bound(`console/claims/${claim}/approve`, admin),
     { member: admin, method: "POST", data: { confirmed: true }, status: 409 });
@@ -125,6 +135,7 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
   assert.ok(Number.isFinite(Date.parse(approved.decidedAt)));
   assert.deepEqual(await get(transfer, actors[winner]), approved, "Reopen an exact immutable receipt without replaying");
   assert.deepEqual(await get(transfer, actors[1 - winner]), { ...approved, decidedByViewer: false });
+  await checkSuccessorHistory(true);
   assert.equal((await queue()).some(row => row.id === transfer), false);
   assert.equal((await queue()).find(row => row.id === stale)?.approvalAvailable, false);
   assert.equal((await send(bound(`places/${place.id}/profile`, successor), { member: successor })).id, place.id);
@@ -138,6 +149,7 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
   assert.equal(new Date(audit.decided_at).toISOString(), approved.decidedAt);
   sql("UPDATE public.businesses SET owner_user_id=:'other' WHERE id=:'place';");
   assert.deepEqual(await get(transfer, actors[winner]), approved, "A later ownership change must not change the historical receipt");
+  await checkSuccessorHistory(false);
   sql(`DO $grants$
        DECLARE signature text;
        BEGIN

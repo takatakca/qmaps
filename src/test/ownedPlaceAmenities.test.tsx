@@ -3,11 +3,13 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OwnedPlaceAmenities from "@/components/account/OwnedPlaceAmenities";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApi, QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
 
 vi.mock("@/lib/ownedApi", async importOriginal => ({
   ...await importOriginal<typeof import("@/lib/ownedApi")>(),
   ownedApi: vi.fn(),
+  ownedApiWithDeadline: (path: string, signal: AbortSignal, method = "GET", body?: unknown) =>
+    withOwnedRequestDeadline(signal, bounded => ownedApi(path, method, body, bounded)),
 }));
 
 const api = vi.mocked(ownedApi);

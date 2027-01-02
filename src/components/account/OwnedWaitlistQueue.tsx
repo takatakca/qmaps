@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { ownedApi, QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
@@ -24,6 +24,13 @@ const requestTime = new Intl.DateTimeFormat("fr-CA", {
   dateStyle: "medium", timeStyle: "short", timeZone: "America/Toronto",
 });
 
+function requiresAccessCheck(error: unknown, operation: "page" | "decision" | "status") {
+  if (!(error instanceof QmapsRequestError)) return false;
+  // A missing individual receipt can also indicate an older API.
+  if (error.status === 404) return operation !== "status";
+  return [401, 403, 409].includes(error.status);
+}
+
 function validGuestName(value: unknown) {
   if (typeof value !== "string") return false;
   // The stored constraint counts code points after trimming ordinary spaces.
@@ -44,7 +51,13 @@ function confirmedPage(value: QueuePage): QueuePage {
   return value;
 }
 
-function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
+type QueueProps = { place: string; viewer: string; onManagementMissing?: () => Promise<boolean> };
+
+function mayHaveTransferred(error: unknown) {
+  return error instanceof QmapsRequestError && (error.status === 403 || error.status === 404);
+}
+
+function OwnerQueue({ place, viewer, onManagementMissing }: QueueProps) {
   const cache = useQueryClient();
   const heading = useId();
   const panel = useId();
@@ -52,9 +65,16 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
   const [history, setHistory] = useState<(string | null)[]>([null]);
   const [working, setWorking] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const [needsAccessCheck, setNeedsAccessCheck] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState<QueueRequest[]>([]);
   const [verifiedStatuses, setVerifiedStatuses] = useState(() => new Map<string, NextStatus>());
   const changing = useRef(false);
+  const lifetime = useRef<AbortController>();
+  useEffect(() => {
+    const controller = new AbortController();
+    lifetime.current = controller;
+    return () => controller.abort();
+  }, []);
   const path = "places/" + encodeURIComponent(place) + "/waitlist/queue";
   const account = new URLSearchParams({ account: viewer });
   const cursor = history[history.length - 1];
@@ -67,9 +87,22 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
     retry: false,
     gcTime: 0,
     networkMode: "always",
-    queryFn: async ({ signal }) => confirmedPage(await withOwnedRequestDeadline(signal,
-      bounded => ownedApi<QueuePage>(path + "?" + params, "GET", undefined, bounded),
-    )),
+    queryFn: async ({ signal }) => {
+      try {
+        const page = confirmedPage(await withOwnedRequestDeadline(signal,
+          bounded => ownedApi<QueuePage>(path + "?" + params, "GET", undefined, bounded),
+        ));
+        // Only a fresh, authorized page can restore private details after a refusal.
+        if (!signal.aborted) setNeedsAccessCheck(false);
+        return page;
+      } catch (error) {
+        if (!signal.aborted && requiresAccessCheck(error, "page")) {
+          setNeedsAccessCheck(true);
+          if (mayHaveTransferred(error)) await onManagementMissing?.();
+        }
+        throw error;
+      }
+    },
   });
   const unavailable = query.error instanceof QmapsRequestError && query.error.status === 404;
   const blocked = working || query.isFetching;
@@ -89,7 +122,7 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
   }
 
   async function transition(row: QueueRequest, to: NextStatus) {
-    if (changing.current || blocked || !open || !query.isSuccess || unconfirmed.some(item => item.id === row.id) ||
+    if (changing.current || blocked || needsAccessCheck || !open || !query.isSuccess || unconfirmed.some(item => item.id === row.id) ||
       !requests.some(
       current => current.id === row.id && current.status === row.status,
     ) || !actions[row.status].some(action => action.to === to)) return;
@@ -97,14 +130,31 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
     changing.current = true;
     setWorking(true);
     setFeedback(null);
+    let refreshQueue = true;
+    const scope = lifetime.current?.signal;
     try {
-      const receipt = await withOwnedRequestDeadline(undefined, signal => ownedApi<{ id: string; status: NextStatus }>(
+      const receipt = await withOwnedRequestDeadline(scope, signal => ownedApi<{ id: string; status: NextStatus }>(
         path + "/" + encodeURIComponent(row.id) + "?" + account, "PATCH", { from: row.status, to }, signal,
       ));
       if (receipt?.id !== row.id || receipt.status !== to) throw new Error("Unconfirmed transition");
       rememberVerified(row.id, to);
       setFeedback({ text: "La demande a été mise à jour." });
     } catch (error) {
+      if (scope?.aborted) return;
+      if (error instanceof QmapsRequestError && error.status === 503 && error.code === "waitlist_decision_not_attempted") {
+        refreshQueue = false;
+        setFeedback({ failed: true, text: "La décision n’a pas été enregistrée. Vous pouvez réessayer." });
+        return;
+      }
+      if (requiresAccessCheck(error, "decision")) setNeedsAccessCheck(true);
+      if (mayHaveTransferred(error) && onManagementMissing) {
+        // A missing request alone is not proof that the entire listing changed hands.
+        refreshQueue = false;
+        setFeedback({ failed: true, text: "Décision refusée. Rechargez les demandes avant de réessayer." });
+        await cache.cancelQueries({ queryKey, exact: true });
+        if (!scope?.aborted) await onManagementMissing();
+        return;
+      }
       if (!(error instanceof QmapsRequestError) || error.status === 408 || error.status === 409 || error.status >= 500)
         setUnconfirmed(items => [...items, row]);
       setFeedback({ failed: true, text: error instanceof QmapsRequestError && error.status === 409
@@ -112,19 +162,22 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
         : "La mise à jour n’a pas pu être confirmée. Vérifiez l’état de la demande avant de réessayer." });
     } finally {
       // Confirmations are independent of a subsequent read. Never resend the PATCH.
-      await cache.cancelQueries({ queryKey, exact: true });
-      await cache.invalidateQueries({ queryKey, exact: true });
+      if (refreshQueue && !scope?.aborted) {
+        await cache.cancelQueries({ queryKey, exact: true });
+        await cache.invalidateQueries({ queryKey, exact: true });
+      }
       changing.current = false;
       setWorking(false);
     }
   }
 
   async function verifyStatus(id: string) {
-    if (changing.current || blocked || !open || !unconfirmed.some(item => item.id === id)) return;
+    if (changing.current || blocked || needsAccessCheck || !open || !unconfirmed.some(item => item.id === id)) return;
     changing.current = true;
     setWorking(true);
+    const scope = lifetime.current?.signal;
     try {
-      const state = await withOwnedRequestDeadline(undefined, signal => ownedApi<{ id?: unknown; status?: unknown }>(
+      const state = await withOwnedRequestDeadline(scope, signal => ownedApi<{ id?: unknown; status?: unknown }>(
         path + "/" + encodeURIComponent(id) + "?" + account, "GET", undefined, signal,
       ));
       if (state?.id !== id || !isStatus(state.status))
@@ -134,8 +187,13 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
       // This read verifies the current state, not who made the decision.
       setFeedback({ text: "La demande est actuellement " + statusText[verified] + "." });
       setUnconfirmed(items => items.filter(item => item.id !== id));
-    } catch {
-      // An old API, lost access, or malformed response cannot prove an outcome.
+    } catch (error) {
+      if (scope?.aborted) return;
+      if (requiresAccessCheck(error, "status") || (onManagementMissing && mayHaveTransferred(error))) {
+        setNeedsAccessCheck(true);
+        await cache.cancelQueries({ queryKey, exact: true });
+        if (!scope?.aborted && mayHaveTransferred(error)) await onManagementMissing?.();
+      }
       setFeedback({ failed: true, text: "Impossible de vérifier l’état de cette demande. Aucun nouvel envoi n’a été effectué." });
     } finally {
       changing.current = false;
@@ -160,7 +218,7 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
     <div id={panel} hidden={!open} className="space-y-3" aria-busy={open && blocked}>
       {open && <>
         {feedback && <p role={feedback.failed ? "alert" : "status"}>{feedback.text}</p>}
-        {unconfirmed.length > 0 && <ul className="space-y-2" aria-label="Demandes à vérifier">
+        {!needsAccessCheck && unconfirmed.length > 0 && <ul className="space-y-2" aria-label="Demandes à vérifier">
           {unconfirmed.map(row => <li key={row.id} className="space-y-1">
             <p className="text-sm">{row.guest_name} · <time dateTime={row.created_at}>{requestTime.format(new Date(row.created_at))}</time></p>
             <Button type="button" variant="outline" disabled={blocked}
@@ -171,7 +229,7 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
           </li>)}
         </ul>}
         {query.isPending || query.isFetching ? <p role="status">Chargement des demandes…</p>
-          : query.isError ? <div className="space-y-2">
+          : query.isError || needsAccessCheck ? <div className="space-y-2">
             <p role="alert">{unavailable ? "La file native n’est pas disponible pour cette fiche."
               : "Impossible de charger les demandes de liste d’attente."}</p>
             <Button type="button" variant="outline" disabled={working} onClick={() => void query.refetch()}>
@@ -193,7 +251,7 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
                 </li>)}
               </ul>}
           </>}
-        {(previous || next !== null) && <nav className="flex gap-2" aria-label="Pages des demandes">
+        {!needsAccessCheck && (previous || next !== null) && <nav className="flex gap-2" aria-label="Pages des demandes">
           <Button type="button" variant="outline" disabled={blocked || !previous} onClick={() => changePage("previous")}>Précédent</Button>
           <Button type="button" variant="outline" disabled={blocked || next === null}
             onClick={() => changePage("next")}>Suivant</Button>
@@ -203,6 +261,6 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
   </section>;
 }
 
-export default function OwnedWaitlistQueue(props: { place: string; viewer: string }) {
+export default function OwnedWaitlistQueue(props: QueueProps) {
   return <OwnerQueue key={`${props.viewer}:${props.place}`} {...props} />;
 }

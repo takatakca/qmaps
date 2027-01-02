@@ -10,8 +10,11 @@ import { equalOwnedMenuFields, normalizeOwnedMenuFields, type MenuDraftEntry, ty
 
 type Snapshot = { revision: string; fields: MenuDraftFields };
 type Attempt = { expectedRevision: string; fields: MenuDraftFields };
+type Pending = Attempt & { notAttempted?: { original: MenuDraftFields; entry: MenuDraftEntry } };
 type Notice = { ok: boolean; text: string };
-type Props = { viewer: string; place: string; itemId: string; disabled: boolean; onClose: () => void };
+type Props = {
+  viewer: string; place: string; itemId: string; disabled: boolean; onClose: () => void; onManagementMissing: () => Promise<boolean>;
+};
 const blank: MenuDraftEntry = { name: "", description: "", category: "", price: "" };
 const revision = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
 const unavailable = "Ce brouillon n’est pas modifiable.";
@@ -56,12 +59,12 @@ async function bounded<T>(outer: AbortSignal, call: (signal: AbortSignal) => Pro
   }
 }
 
-export default function OwnedMenuDraftEditor({ viewer, place, itemId, disabled, onClose }: Props) {
+export default function OwnedMenuDraftEditor({ viewer, place, itemId, disabled, onClose, onManagementMissing }: Props) {
   const id = useId();
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [entry, setEntry] = useState(blank);
   const [preview, setPreview] = useState<MenuDraftFields | null>(null);
-  const [waiting, setWaiting] = useState<Attempt | null>(null);
+  const [waiting, setWaiting] = useState<Pending | null>(null);
   const [refused, setRefused] = useState(false);
   const [busy, setBusy] = useState(true);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -79,6 +82,12 @@ export default function OwnedMenuDraftEditor({ viewer, place, itemId, disabled, 
   const refuse = useCallback(() => {
     clearFields(); setRefused(true); setNotice(null);
   }, [clearFields]);
+  const missing = useCallback(() => {
+    setWaiting(null);
+    clearFields();
+    setNotice({ ok: false, text: unavailable });
+    void onManagementMissing();
+  }, [clearFields, onManagementMissing]);
   const readInitial = useCallback(async (signal: AbortSignal) => {
     try {
       const current = await readExact(signal);
@@ -87,9 +96,10 @@ export default function OwnedMenuDraftEditor({ viewer, place, itemId, disabled, 
     } catch (e) {
       if (signal.aborted) return;
       if (isRefusal(e)) refuse();
+      else if (e instanceof QmapsRequestError && e.status === 404) missing();
       else { clearFields(); setNotice({ ok: false, text: unavailable }); }
     }
-  }, [readExact, refuse, clearFields]);
+  }, [readExact, refuse, missing, clearFields]);
 
   const start = useCallback((task: (signal: AbortSignal) => Promise<void>) => {
     if (active.current) return;
@@ -130,11 +140,24 @@ export default function OwnedMenuDraftEditor({ viewer, place, itemId, disabled, 
     clearFields(); setWaiting(null); setRefused(false); setFinished(true);
     setNotice({ ok: true, text: observed ? "Le contenu actuel correspond à vos corrections." : "Corrections enregistrées." });
   }
-  async function reread(attempt: Attempt, signal: AbortSignal, stale = false) {
+  async function reread(attempt: Pending, signal: AbortSignal, stale = false) {
     if (stale) { setWaiting(null); clearFields(); }
     try {
       const current = await readExact(signal);
       if (signal.aborted) return;
+      if (attempt.notAttempted) {
+        // Restore the untrimmed entry only after the same account has read the same private draft.
+        setWaiting(null);
+        if (current.revision === attempt.expectedRevision && equalOwnedMenuFields(current.fields, attempt.notAttempted.original)) {
+          setSnapshot(current);
+          setEntry(attempt.notAttempted.entry);
+          setNotice({ ok: false, text: "Enregistrement indisponible. Votre saisie est conservée. Vérifiez de nouveau vos corrections." });
+        } else {
+          clearFields();
+          setNotice({ ok: false, text: conflict });
+        }
+        return;
+      }
       if (!stale && current.revision !== attempt.expectedRevision && equalOwnedMenuFields(current.fields, attempt.fields)) return finish(true);
       if (stale || current.revision !== attempt.expectedRevision) {
         setWaiting(null); clearFields(); setNotice({ ok: false, text: conflict });
@@ -143,12 +166,10 @@ export default function OwnedMenuDraftEditor({ viewer, place, itemId, disabled, 
     } catch (e) {
       if (signal.aborted) return;
       if (isRefusal(e)) return refuse();
-      if (e instanceof QmapsRequestError && e.status === 404) {
-        setWaiting(null); clearFields(); setNotice({ ok: false, text: unavailable });
-        return;
-      }
+      if (e instanceof QmapsRequestError && e.status === 404) return missing();
     }
-    setNotice({ ok: false, text: stale ? conflict : unknown });
+    setNotice({ ok: false, text: attempt.notAttempted
+      ? "Corrections non enregistrées. Relisez le brouillon pour reprendre votre saisie." : stale ? conflict : unknown });
   }
   function confirm() {
     if (!preview || !snapshot || refused || disabled || active.current || waiting || finished) return;
@@ -164,11 +185,15 @@ export default function OwnedMenuDraftEditor({ viewer, place, itemId, disabled, 
         if (signal.aborted) return;
         if (isRefusal(e)) return refuse();
         if (e instanceof QmapsRequestError) {
-          if (e.status === 409 && e.message === "Le brouillon a changé depuis sa lecture") return reread(attempt, signal, true);
-          if (e.status === 404) {
-            setWaiting(null); clearFields(); setNotice({ ok: false, text: unavailable }); return;
+          // A failed read or a generic outage cannot prove the write was never started.
+          if (e.status === 503 && e.code === "menu_draft_content_not_attempted") {
+            const pending = { ...attempt, notAttempted: { original: snapshot.fields, entry } };
+            setWaiting(pending);
+            return reread(pending, signal);
           }
-          if (e.status === 400 || e.status === 422) {
+          if (e.status === 409 && e.message === "Le brouillon a changé depuis sa lecture") return reread(attempt, signal, true);
+          if (e.status === 404) return missing();
+          if (e.code === undefined && (e.status === 400 || e.status === 422)) {
             setWaiting(null); setNotice({ ok: false, text: "Les corrections ne sont pas acceptées. Votre saisie est conservée." }); return;
           }
         }

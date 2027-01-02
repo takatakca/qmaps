@@ -1,10 +1,10 @@
-import { createContext, useContext, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 import OwnedPostEditor, { type PublishedPostFields } from "@/components/account/OwnedPostEditor";
 
-type Phase = "confirm" | "writing" | "checking" | "uncertain" | "published" | "session" | "withdrawn";
+type Phase = "confirm" | "notAttempted" | "writing" | "checking" | "uncertain" | "published" | "session" | "withdrawn";
 type Attempt = { id: string; phase: Phase };
 type Scope = {
   records: Record<string, Attempt | undefined>;
@@ -34,13 +34,14 @@ function receiptStatus(value: unknown, place: string, id: string) {
 const refusedSession = (error: unknown) => error instanceof QmapsRequestError &&
   (error.status === 401 || (error.status === 409 && error.message === "Session modifiée"));
 
-export function OwnedMerchantPosts({ viewer, place, available, editAvailable, posts, refreshing, onVerifySession, onWithdrawn, onEdited }: {
+export function OwnedMerchantPosts({ viewer, place, available, editAvailable, posts, refreshing, onManagementMissing, onVerifySession, onWithdrawn, onEdited }: {
   viewer: string;
   place: string;
   available: boolean;
   editAvailable: boolean;
   posts: Array<{ id: string; title: string; body: string }>;
   refreshing: boolean;
+  onManagementMissing: () => Promise<boolean>;
   onVerifySession: () => void;
   onWithdrawn: (id: string) => void;
   onEdited: (id: string, fields: PublishedPostFields) => void;
@@ -53,6 +54,13 @@ export function OwnedMerchantPosts({ viewer, place, available, editAvailable, po
   const active = attempt && attempt.phase !== "withdrawn";
   const inProgress = attempt?.phase === "writing" || attempt?.phase === "checking";
   const selected = posts.find(post => post.id === attempt?.id);
+  // Withdrawal receipts survive navigation, but a late 404 must not refresh
+  // the management view for another listing.
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const [editing, setEditing] = useState<string | null>(null);
   const editingVisible = editAvailable && editing !== null;
   function set(id: string, phase: Phase) { save(key, { id, phase }); }
@@ -69,6 +77,9 @@ export function OwnedMerchantPosts({ viewer, place, available, editAvailable, po
       const result = await ownedApi<unknown>(resource, method, undefined, controller.signal);
       if (controller.signal.aborted) return null;
       return receiptStatus(result, place, id);
+    } catch (error) {
+      if (mounted.current && error instanceof QmapsRequestError && error.status === 404) void onManagementMissing();
+      throw error;
     } finally {
       clearTimeout(timer);
     }
@@ -96,6 +107,10 @@ export function OwnedMerchantPosts({ viewer, place, available, editAvailable, po
         }
       } catch (error) {
         if (refusedSession(error)) { set(id, "session"); return; }
+        if (error instanceof QmapsRequestError && error.status === 503 && error.code === "post_withdrawal_not_attempted") {
+          set(id, "notAttempted");
+          return;
+        }
         if (error instanceof QmapsRequestError && error.status !== 408 && error.status < 500) {
           set(id, "uncertain");
           return;
@@ -108,7 +123,9 @@ export function OwnedMerchantPosts({ viewer, place, available, editAvailable, po
       busy.delete(key);
     }
   }
-  const confirmation = attempt?.phase === "confirm" && <section className="space-y-2 rounded border p-3" aria-label="Confirmation du retrait">
+  const confirmation = (attempt?.phase === "confirm" || attempt?.phase === "notAttempted") &&
+    <section className="space-y-2 rounded border p-3" aria-label="Confirmation du retrait">
+    {attempt.phase === "notAttempted" && <p role="alert">Le retrait n’a pas commencé. Vous pouvez le confirmer à nouveau ou annuler.</p>}
     <p>{selected ? <>Retirer « {selected.title} » de la fiche publique&nbsp;?</> : <>Retirer cette actualité de la fiche publique&nbsp;?</>}</p>
     <div className="flex flex-wrap gap-2">
       <Button type="button" disabled={refreshing} onClick={() => void actOn(attempt.id, "DELETE")}>Confirmer le retrait</Button>
@@ -126,7 +143,8 @@ export function OwnedMerchantPosts({ viewer, place, available, editAvailable, po
           onClick={() => set(post.id, "confirm")}>Retirer l’actualité</Button>}
       </div>}
       {editingVisible && editing === post.id && <OwnedPostEditor place={place} viewer={viewer} id={post.id}
-        refreshing={refreshing} onClose={() => setEditing(null)} onSaved={fields => onEdited(post.id, fields)} />}
+        refreshing={refreshing} onManagementMissing={onManagementMissing}
+        onClose={() => setEditing(null)} onSaved={fields => onEdited(post.id, fields)} />}
       {post.id === selected?.id && confirmation}
     </Card>)}
     {editingVisible && !posts.some(post => post.id === editing) && <div className="space-y-2">

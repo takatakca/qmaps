@@ -8,7 +8,11 @@ const open = "La liste d’attente est ouverte.";
 const closed = "La liste d’attente est fermée.";
 const changedSession = "Le compte a changé. Ouvrez de nouveau la gestion de cette fiche.";
 
-export default function OwnedWaitlistSettings({ place, viewer }: { place: string; viewer: string }) {
+export default function OwnedWaitlistSettings({ place, viewer, checkManagement }: {
+  place: string;
+  viewer: string;
+  checkManagement?: (refused: boolean) => Promise<boolean>;
+}) {
   const cache = useQueryClient();
   const path = `places/${encodeURIComponent(place)}/guest-settings`;
   const settings = useQuery({
@@ -43,7 +47,11 @@ export default function OwnedWaitlistSettings({ place, viewer }: { place: string
     try {
       const fresh = await settings.refetch();
       if (!fresh.isSuccess || signal.aborted) return;
-      if (fresh.data.waitlist === waitlist) return;
+      // Settings are public. The new owner might already have made this change.
+      if (fresh.data.waitlist === waitlist) {
+        await checkManagement?.(false).catch(() => false);
+        return;
+      }
       if (await withOwnedRequestDeadline(signal, currentDirectoryAccount) !== viewer) {
         if (!signal.aborted) setError(changedSession);
         return;
@@ -56,18 +64,29 @@ export default function OwnedWaitlistSettings({ place, viewer }: { place: string
           reservations: fresh.data.reservations, waitlist, waitlist_only: true,
         });
       } catch (cause) {
+        // Only this explicit pre-write refusal is safe to retry. A public
+        // reread might otherwise confirm a change made by a different owner.
+        if (cause instanceof QmapsRequestError && cause.status === 503 && cause.code === "guest_settings_update_not_attempted") {
+          if (!signal.aborted) setError("Le réglage n’a pas été enregistré. Vous pouvez réessayer.");
+          return;
+        }
         if (cause instanceof QmapsRequestError && cause.status === 409 && cause.message === "Session modifiée") {
           // This request was rejected. A public reread could show a change from another tab.
           if (!signal.aborted) setError(changedSession);
           return;
         }
-        refused = cause instanceof QmapsRequestError && [401, 403].includes(cause.status);
+        refused = cause instanceof QmapsRequestError && [401, 403, 404].includes(cause.status);
       }
       // The request can commit without returning a receipt. Never replay it automatically.
       void cache.invalidateQueries({
         predicate: ({ queryKey }) => queryKey[0] === "qmaps-owned-waitlist-availability" && queryKey[queryKey.length - 1] === place,
       });
       if (signal.aborted) return;
+      // Ownership may have changed before the response, even for a successful PUT.
+      if (checkManagement) {
+        const managed = await checkManagement(refused).catch(() => false);
+        if (signal.aborted || !managed) return;
+      }
       const confirmed = await settings.refetch();
       if (!signal.aborted && refused) {
         setError("Ce compte n’est pas autorisé à modifier la liste d’attente de cette fiche.");

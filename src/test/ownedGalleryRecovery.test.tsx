@@ -304,6 +304,73 @@ describe("QMAPS public and account gallery recovery", () => {
     ]);
   });
 
+  it("does not label a former merchant's visitor photo as the cover on an older API", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
+      photos: [{ ...photo(priorCover), cover: true }], next: null,
+    })));
+    await mount();
+    await until(() => expect(host).toHaveTextContent("Visiteur"));
+    expect(urls()).toEqual(["/api/v1/photos/" + priorCover]);
+    expect(host).not.toHaveTextContent("Couverture");
+  });
+
+  it("refreshes a stale gallery after a cover refusal and drops former merchant controls", async () => {
+    const request = vi.fn<(path: string, options: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(coverPage())
+      .mockResolvedValueOnce(Response.json({ error: "Une photo de votre commerce est requise" }, { status: 403 }))
+      .mockResolvedValueOnce(Response.json({
+        photos: [{ ...photo(publishedPhoto), mine: true }], next: null,
+      }));
+    vi.stubGlobal("fetch", request);
+    await mount(false);
+    await until(() => expect(button("Choisir comme couverture")).toBeEnabled());
+    await act(async () => button("Choisir comme couverture")!.click());
+    await until(() => expect(host).toHaveTextContent("Cette photo ne peut plus servir de couverture."));
+    expect(button("Choisir comme couverture")).toBeUndefined();
+    expect(button("Retirer ma photo")).toBeEnabled();
+    expect(host).toHaveTextContent("Visiteur");
+    expect(request.mock.calls.map(([path, options]) => [path, options.method])).toEqual([
+      [firstPage, "GET"], [coverPath, "PUT"], [firstPage, "GET"],
+    ]);
+  });
+
+  it("allows an explicit retry only after the server confirms the cover change was not attempted", async () => {
+    const request = vi.fn<(path: string, options: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(coverPage())
+      .mockResolvedValueOnce(Response.json({ error: "Interruption", code: "gallery_cover_not_attempted" }, { status: 503 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(coverPage(publishedPhoto));
+    vi.stubGlobal("fetch", request);
+    await mount(false);
+    await until(() => expect(button("Choisir comme couverture")).toBeEnabled());
+    await act(async () => button("Choisir comme couverture")!.click());
+    await until(() => expect(host).toHaveTextContent("La couverture n’a pas été modifiée. Vous pouvez réessayer."));
+    expect(button("Choisir comme couverture")).toBeEnabled();
+    expect(request).toHaveBeenCalledTimes(2);
+    await act(async () => button("Choisir comme couverture")!.click());
+    await until(() => expect(host).toHaveTextContent("La photo choisie est actuellement en couverture."));
+    expect(request.mock.calls.map(([path, options]) => [path, options.method])).toEqual([
+      [firstPage, "GET"], [coverPath, "PUT"], [coverPath, "PUT"], [firstPage, "GET"],
+    ]);
+  });
+
+  it.each([
+    [500, "gallery_cover_not_attempted", {}],
+    [503, "other_not_attempted", {}],
+    [503, "gallery_cover_not_attempted", { extra: true }],
+  ] as const)("rechecks an ambiguous cover response (%s, %s) without resending", async (status, code, extra) => {
+    const request = vi.fn<(path: string, options: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(coverPage())
+      .mockResolvedValueOnce(Response.json({ error: "Interruption", code, ...extra }, { status }))
+      .mockResolvedValueOnce(coverPage(publishedPhoto));
+    vi.stubGlobal("fetch", request);
+    await mount(false);
+    await until(() => expect(button("Choisir comme couverture")).toBeEnabled());
+    await act(async () => button("Choisir comme couverture")!.click());
+    await until(() => expect(host).toHaveTextContent("La photo choisie est actuellement en couverture."));
+    expect(request.mock.calls.map(([, options]) => options.method)).toEqual(["GET", "PUT", "GET"]);
+  });
+
   it("confirms only the chosen current cover after a lost PUT, rereading only the account's first page", async () => {
     const request = vi.fn<(path: string, options: RequestInit) => Promise<Response>>()
       .mockResolvedValueOnce(coverPage(priorCover, 24)).mockResolvedValueOnce(gallery(["next"]))

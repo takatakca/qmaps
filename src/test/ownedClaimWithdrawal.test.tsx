@@ -41,19 +41,19 @@ function requestWith(handler: (path: string, method: string, options: RequestIni
   const request = vi.fn(async (path: string, options: RequestInit) => {
     const method = options.method ?? "GET";
     if (path === exact && method === "POST") expect(JSON.parse(String(options.body))).toEqual({ confirmed: true });
-    if (path === api + `places/${place.id}`) return Response.json({ ...place, claimable: true });
+    if (path === api + `places/${place.id}?account=${viewer}`) return Response.json({ ...place, claimable: true });
     return handler(path, method, options);
   });
   vi.stubGlobal("fetch", request);
   return request;
 }
-async function mount(surface: "detail" | "history" | "hidden" = "detail") {
+async function mount(surface: "detail" | "history" | "hidden" = "detail", userId = viewer, listing = place) {
   await act(async () => root.render(<QueryClientProvider client={cache}><MemoryRouter
     future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
     <OwnedClaimDraftScope>{surface === "history" ? <OwnClaimHistory viewer={viewer} available onVerifySession={vi.fn()} />
-      : surface === "hidden" ? <OwnedUnavailableClaimHistory userId={viewer} placeId={place.id}
+      : surface === "hidden" ? <OwnedUnavailableClaimHistory userId={userId} placeId={listing.id}
           unavailable={<p>Fiche introuvable.</p>} onVerifySession={vi.fn()} />
-      : <OwnedClaim userId={viewer} place={place} onVerifySession={vi.fn()} />}</OwnedClaimDraftScope>
+      : <OwnedClaim userId={userId} place={listing} onVerifySession={vi.fn()} />}</OwnedClaimDraftScope>
   </MemoryRouter></QueryClientProvider>));
 }
 async function click(label: string) {
@@ -106,6 +106,155 @@ describe("independent claim withdrawal", () => {
     await click(recovery);
     await vi.waitFor(() => expect(host).toHaveTextContent(positive));
     expect(request.mock.calls.filter(([path]) => path === exact).map(([, options]) => options.method)).toEqual(["POST", "GET", "GET", "GET"]);
+  });
+  describe.each(["detail", "hidden"] as const)("confirmed withdrawal on %s", surface => {
+    const confirmed = "Le reçu confirme le retrait de votre demande.";
+    const another = "La demande en attente est une autre demande.";
+    const retry = surface === "detail" ? "Réessayer" : "Réessayer le suivi";
+    async function recover(current: () => Response) {
+      let reads = 0;
+      const request = requestWith((path, method) => {
+        if (path === claim) return reads < 2 ? Response.json(pending) : current();
+        if (path === exact && method === "POST") throw new TypeError("Réponse perdue");
+        if (path === exact && method === "GET") return ++reads === 1 ? failed(404, "Introuvable") : Response.json(receipt);
+        return Response.json({ status: "none" });
+      });
+      await mount(surface); await click(begin); await click(confirm);
+      await vi.waitFor(() => expect(button(recovery)).toBeEnabled());
+      expect(host).not.toHaveTextContent(confirmed);
+      await click(recovery);
+      expect(request.mock.calls.filter(([path]) => path === exact).map(([, options]) => options.method))
+        .toEqual(["POST", "GET", "GET"]);
+      return request;
+    }
+    it("distinguishes a later pending claim after a failed refresh, without another POST", async () => {
+      let available = false;
+      const request = await recover(() => available ? Response.json({ ...pending, claimId: other }) : failed(503, "Indisponible"));
+      await vi.waitFor(() => expect(button(retry)).toBeEnabled());
+      expect(host).toHaveTextContent(confirmed);
+      expect(button(begin)).toBeUndefined();
+      available = true;
+      await click(retry);
+      await vi.waitFor(() => expect(button(begin)).toBeEnabled());
+      expect(host).toHaveTextContent(confirmed);
+      expect(host).toHaveTextContent(another);
+      expect(button(confirm)).toBeUndefined();
+      expect(request.mock.calls.filter(([, options]) => options.method === "POST")).toHaveLength(1);
+      await click(begin);
+      expect(button(confirm)).toBeEnabled();
+      await click("Garder ma demande");
+      expect(request.mock.calls.filter(([, options]) => options.method === "POST")).toHaveLength(1);
+      await mount(surface, other);
+      expect(host).not.toHaveTextContent(confirmed);
+    });
+    it("separates a new approval and clears the receipt when the listing changes", async () => {
+      await recover(() => Response.json({ status: "approved", managementAvailable: false }));
+      await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande a été approuvée."));
+      expect(host).toHaveTextContent(confirmed);
+      expect(host).not.toHaveTextContent("Gérer cette fiche");
+      expect(button(begin)).toBeUndefined();
+      await mount(surface, viewer, { ...place, id: other });
+      expect(host).not.toHaveTextContent(confirmed);
+    });
+    it("keeps the exact confirmation when a legacy status omits the reason", async () => {
+      await recover(() => Response.json({ status: "rejected" }));
+      await vi.waitFor(() => expect(host).toHaveTextContent(confirmed));
+      expect(host).not.toHaveTextContent(another);
+      expect(button(begin)).toBeUndefined();
+    });
+    it.each(["conflict", "approved", "rejected", "superseded"])(
+      "keeps an already decided claim closed after a stale read (%s)", async outcome => {
+        let stale = true;
+        const request = requestWith((path, method) => {
+          if (path === claim) return Response.json(stale ? pending : { ...pending, claimId: other });
+          if (path === exact && method === "POST") {
+            if (outcome === "conflict") return failed(409, "La demande n’est plus en attente");
+            throw new TypeError("Réponse perdue");
+          }
+          if (path === exact) return Response.json({ ...receipt, status: outcome });
+          throw new Error("Unexpected request");
+        });
+        await mount(surface); await click(begin); await click(confirm);
+        await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de confirmer le statut actuel."));
+        expect(button(begin)).toBeUndefined();
+        expect(button(confirm)).toBeUndefined();
+        expect(host).not.toHaveTextContent(confirmed);
+        expect(host).not.toHaveTextContent("Gérer cette fiche");
+        await mount(surface === "detail" ? "hidden" : "detail");
+        await mount(surface);
+        await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de confirmer le statut actuel."));
+        expect(button(begin)).toBeUndefined();
+        expect(button(confirm)).toBeUndefined();
+        expect(host).not.toHaveTextContent(confirmed);
+        stale = false;
+        await click(surface === "detail" ? "Actualiser le statut" : "Réessayer le suivi");
+        await vi.waitFor(() => expect(button(begin)).toBeEnabled());
+        expect(host).not.toHaveTextContent(confirmed);
+        expect(button(confirm)).toBeUndefined();
+        expect(request.mock.calls.filter(([path]) => path === exact).map(([, opts]) => opts.method))
+          .toEqual(outcome === "conflict" ? ["POST"] : ["POST", "GET"]);
+        expect(request.mock.calls.filter(([, opts]) => opts.method === "POST")).toHaveLength(1);
+      },
+    );
+    it("never offers to withdraw the confirmed ID again from a stale read", async () => {
+      let stale = true;
+      await recover(() => Response.json(stale ? pending : optedOut));
+      await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de confirmer le statut actuel."));
+      expect(host).toHaveTextContent(confirmed);
+      expect(button(begin)).toBeUndefined();
+      expect(host).not.toHaveTextContent(another);
+      expect(host.querySelector("form")).toBeNull();
+      await mount(surface === "detail" ? "hidden" : "detail");
+      await mount(surface);
+      await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de confirmer le statut actuel."));
+      expect(button(begin)).toBeUndefined();
+      expect(button(confirm)).toBeUndefined();
+      expect(host).toHaveTextContent(confirmed);
+      stale = false;
+      await click(surface === "detail" ? "Actualiser le statut" : retry);
+      await vi.waitFor(() => expect(host).toHaveTextContent(positive));
+      expect(host).not.toHaveTextContent(confirmed);
+    });
+    it("keeps each closed ID scoped to its account and listing", async () => {
+      let current = claimId;
+      const request = requestWith((path, method) => {
+        if (method === "POST" && path === exact) return Response.json(receipt);
+        if (method === "POST" && path === exact.replace(claimId, other)) return failed(409, "La demande n’est plus en attente");
+        return Response.json({ ...pending, claimId: current });
+      });
+      const refresh = surface === "detail" ? "Actualiser le statut" : retry;
+      await mount(surface); await click(begin); await click(confirm);
+      await vi.waitFor(() => expect(button(refresh)).toBeEnabled());
+      expect(host).toHaveTextContent(confirmed);
+      current = other;
+      await click(refresh); await click(begin); await click(confirm);
+      await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de confirmer le statut actuel."));
+      expect(host).not.toHaveTextContent(confirmed);
+      current = claimId;
+      await mount(surface, other);
+      await vi.waitFor(() => expect(button(begin)).toBeEnabled());
+      expect(host).not.toHaveTextContent(confirmed);
+      await mount(surface, viewer, { ...place, id: other });
+      await vi.waitFor(() => expect(button(begin)).toBeEnabled());
+      expect(host).not.toHaveTextContent(confirmed);
+      await mount(surface);
+      await vi.waitFor(() => expect(host).toHaveTextContent(confirmed));
+      expect(button(begin)).toBeUndefined();
+      expect(request.mock.calls.filter(([, opts]) => opts.method === "POST").map(([path]) => path))
+        .toEqual([exact, exact.replace(claimId, other)]);
+    });
+    it.each([401, 403])("hides the receipt on an access refusal (%s)", async status => {
+      await recover(() => failed(status, "Accès refusé"));
+      await vi.waitFor(() => expect(host).not.toHaveTextContent("Vérification de votre demande…"));
+      expect(host).not.toHaveTextContent(confirmed);
+      expect(host).not.toHaveTextContent(positive);
+    });
+    it("hides the receipt when the session changes", async () => {
+      await recover(() => failed(409, "Session modifiée"));
+      await vi.waitFor(() => expect(button("Vérifier ma connexion")).toBeEnabled());
+      expect(host).not.toHaveTextContent(confirmed);
+      expect(host).not.toHaveTextContent(positive);
+    });
   });
   it("hides previous status and requires the original account before the private GET", async () => {
     let identityReads = 0;

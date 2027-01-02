@@ -306,6 +306,58 @@ describe("owned console moderation navigation", () => {
   const transferConflict = "Le transfert ne peut pas être enregistré dans cet état.";
   const creationScenarios = ["direct", "lost", "wrong receipt", "legacy after capability", "ambiguous conflict", "confirmed conflict"];
 
+  async function createTransfer() {
+    const parties = { placeId: transfer.placeId, currentOwnerId: transfer.currentOwnerId, requestedOwnerId: transfer.requestedOwnerId };
+    await clickButton(transferButton("Préparer un transfert"));
+    await act(async () => {
+      for (const [key, value] of Object.entries(parties)) {
+        const control = transferPanel()!.querySelector<HTMLInputElement>(`input[name="${key}"]`)!;
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(control, value);
+        control.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    await clickButton(transferButton("Examiner la nouvelle demande"));
+    expect(transferPanel()).toHaveTextContent(transfer.currentOwnerId);
+    expect(transferPanel()).toHaveTextContent(transfer.requestedOwnerId);
+    expect(transferButton("Créer la demande en attente")()).toBeDisabled();
+    await act(async () => transferPanel()!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    await clickButton(transferButton("Créer la demande en attente"));
+  }
+
+  it.each(["approve", "reject", "other"])("retires the creation notice only for its own decided transfer (%s)", async mode => {
+    const target = mode === "other" ? { ...transfer, id: "b962bb74-d5d0-4d10-bfe3-cc48d86c7782" } : transfer;
+    const approve = mode !== "reject";
+    const decisionUrl = transferPath + "/" + target.id + (approve ? "/approve" : "/reject") + transferAccount;
+    const writes: string[] = [];
+    await openConsole(owner.roles, 200, [], {
+      read: url => {
+        if (url === overviewUrl) return Response.json({ ...transferFlag, owner_transfer_create_available: true });
+        if (url === queueTransfer) return Response.json(writes.length === 1 ? [target] : []);
+      },
+      write: (url, options) => {
+        writes.push(url);
+        if (url === queueTransfer) return Response.json({
+          ...JSON.parse(String(options?.body)), id: transfer.id.toUpperCase(), createdAt: transfer.createdAt,
+        }, { status: 201 });
+        return Response.json({ ...target, status: approve ? "approved" : "rejected", decidedByViewer: true,
+          decidedAt: "2026-11-28T15:00:00Z", note: null, attributionConfirmed: approve });
+      },
+    });
+    await createTransfer();
+    const notice = "L’attribution n’a pas été modifiée par cette demande.";
+    await vi.waitFor(() => expect(transferPanel()).toHaveTextContent(notice));
+    await clickButton(transferButton("Examiner le transfert"));
+    await clickButton(transferButton(approve ? "Approuver le transfert" : "Refuser le transfert"));
+    expect(transferPanel()).toHaveTextContent(notice);
+    await act(async () => transferPanel()!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    await clickButton(transferButton(approve ? "Confirmer le transfert" : "Confirmer le refus du transfert"));
+    await vi.waitFor(() => expect(transferPanel()).toHaveTextContent(approve
+      ? "Transfert approuvé et attribution confirmée." : "Refus du transfert confirmé."));
+    if (mode === "other") expect(transferPanel()).toHaveTextContent(notice);
+    else expect(transferPanel()).not.toHaveTextContent(notice);
+    expect(writes).toEqual([queueTransfer, decisionUrl]);
+  });
+
   it.each(creationScenarios)("creates only a scoped pending transfer (%s)", async mode => {
     let created = false, receiptId = "";
     const writes: string[] = [];
@@ -331,20 +383,7 @@ describe("owned console moderation navigation", () => {
         return mode === "direct" ? Response.json(receipt(), { status: 201 }) : Response.json({ error: "Réponse perdue" }, { status: 408 });
       },
     });
-    await clickButton(transferButton("Préparer un transfert"));
-    await act(async () => {
-      for (const [key, value] of Object.entries(parties)) {
-        const control = transferPanel()!.querySelector<HTMLInputElement>(`input[name="${key}"]`)!;
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(control, value);
-        control.dispatchEvent(new Event("input", { bubbles: true }));
-      }
-    });
-    await clickButton(transferButton("Examiner la nouvelle demande"));
-    expect(transferPanel()).toHaveTextContent(transfer.currentOwnerId);
-    expect(transferPanel()).toHaveTextContent(transfer.requestedOwnerId);
-    expect(transferButton("Créer la demande en attente")()).toBeDisabled();
-    await act(async () => transferPanel()!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
-    await clickButton(transferButton("Créer la demande en attente"));
+    await createTransfer();
     if (mode === "wrong receipt") {
       await vi.waitFor(() => expect(transferButton("Relire le reçu de création")()).toBeEnabled());
       expect(transferPanel()).not.toHaveTextContent("La demande de transfert a été créée.");

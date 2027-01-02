@@ -9,6 +9,7 @@ import { normalizeOwnedMenuFields, type MenuDraftEntry as Entry, type MenuDraftF
 import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 
 type Attempt = { requestId: string; fields: Fields };
+type Pending = Attempt | "notAttempted";
 type Props = { viewer: string; place: string; disabled: boolean };
 const empty: Entry = { name: "", description: "", category: "", price: "" };
 const unconfirmed = "L’enregistrement du brouillon n’a pas été confirmé. Vérifiez son reçu.";
@@ -51,7 +52,7 @@ function ScopedMenuDraft({ viewer, place, disabled }: Props) {
   const account = new URLSearchParams({ account: viewer });
   const [entry, setEntry] = useState<Entry>(empty);
   const [preview, setPreview] = useState<Fields | null>(null);
-  const [outstanding, setOutstanding] = useState<Attempt | null>(null);
+  const [outstanding, setOutstanding] = useState<Pending | null>(null);
   const [refused, setRefused] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
@@ -117,7 +118,12 @@ function ScopedMenuDraft({ viewer, place, disabled }: Props) {
       } catch (error) {
         if (signal.aborted) return;
         if (isRefused(error)) return requireSession();
-        if (error instanceof QmapsRequestError && (error.status === 400 || error.status === 422)) {
+        // Only this exact POST refusal rules out a write. A GET cannot clear the pending receipt.
+        if (error instanceof QmapsRequestError && error.status === 503 && error.code === "menu_draft_not_attempted") {
+          setOutstanding("notAttempted");
+          return recover("notAttempted", signal);
+        }
+        if (error instanceof QmapsRequestError && error.code === undefined && (error.status === 400 || error.status === 422)) {
           setOutstanding(null);
           setNotice({ ok: false, text: "Le brouillon n’a pas été accepté. Votre saisie est conservée." });
           return;
@@ -127,25 +133,34 @@ function ScopedMenuDraft({ viewer, place, disabled }: Props) {
       await reread(attempt, signal);
     });
   }
-  function check() {
-    if (!outstanding) return;
-    run(async signal => {
-      if (refused) {
-        try {
-          const account = await bounded(signal, currentDirectoryAccount);
-          if (signal.aborted) return;
-          if (account !== viewer) {
-            setNotice({ ok: false, text: "Reconnectez-vous au compte qui a préparé ce brouillon." });
-            return;
-          }
-          setRefused(false);
-        } catch {
-          if (!signal.aborted) setNotice({ ok: false, text: "Impossible de vérifier la connexion." });
+  async function recover(pending: Pending, signal: AbortSignal) {
+    if (pending === "notAttempted" || refused) {
+      try {
+        const current = await bounded(signal, currentDirectoryAccount);
+        if (signal.aborted) return;
+        if (current !== viewer) {
+          setRefused(true);
+          setNotice({ ok: false, text: "Reconnectez-vous au compte qui a préparé ce brouillon." });
           return;
         }
+        setRefused(false);
+      } catch {
+        if (!signal.aborted) {
+          setRefused(true);
+          setNotice({ ok: false, text: "Impossible de vérifier la connexion." });
+        }
+        return;
       }
-      await reread(outstanding, signal);
-    });
+    }
+    if (pending === "notAttempted") {
+      setOutstanding(null);
+      setNotice({ ok: false, text: "Enregistrement indisponible. Votre saisie est conservée. Vérifiez de nouveau le brouillon avant de réessayer." });
+      return;
+    }
+    await reread(pending, signal);
+  }
+  function check() {
+    if (outstanding) run(signal => recover(outstanding, signal));
   }
   const update = (name: keyof Entry, value: string) => {
     setEntry(current => ({ ...current, [name]: value }));
@@ -157,10 +172,11 @@ function ScopedMenuDraft({ viewer, place, disabled }: Props) {
     <h3 id={heading} className="text-lg font-semibold">Ajouter un article au menu</h3>
     {notice && <p role={notice.ok ? "status" : "alert"}>{notice.text}</p>}
     {outstanding ? <>
-      {refused ? <p role="alert">Vérifiez votre connexion avant de relire le reçu privé du brouillon.</p>
+      {outstanding === "notAttempted" ? busy && <p role="status">Vérification du compte…</p>
+        : refused ? <p role="alert">Vérifiez votre connexion avant de relire le reçu privé du brouillon.</p>
         : !notice && <p role="status">{busy ? "Vérification du reçu…" : unconfirmed}</p>}
       <Button type="button" variant="outline" disabled={busy || disabled} onClick={check}>
-        {refused ? "Vérifier ma connexion" : "Vérifier le reçu"}
+        {refused || outstanding === "notAttempted" ? "Vérifier ma connexion" : "Vérifier le reçu"}
       </Button>
     </> : preview ? <>
       <p>Vérifiez cet article. Il restera masqué après l’enregistrement.</p>

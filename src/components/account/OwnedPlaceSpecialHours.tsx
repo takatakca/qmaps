@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { ownedApiWithDeadline, QmapsRequestError, type QmapsUser } from "@/lib/ownedApi";
 import { formatDateKey, isValidBlock, parseSpecialHours, type DayHours, type SpecialHours } from "@/lib/businessHours";
+import { throwIfUpdateNotAttempted, useOptionalOwnedSection } from "./useOptionalOwnedSection";
 
 type OwnedSpecialHours = { id: string; special_hours: unknown };
 type Edit = { dates: SpecialHours; baseline: string };
@@ -52,25 +53,31 @@ function validReceipt(value: unknown, place: string): OwnedSpecialHours | null {
   return { id: place, special_hours: value.special_hours };
 }
 
-export default function OwnedPlaceSpecialHours({ place, viewer }: { place: string; viewer: string }) {
-  return <SpecialHoursEditor key={`${viewer}:${place}`} place={place} viewer={viewer} />;
+type Props = { place: string; viewer: string; onSpecialHoursMissing?: () => Promise<boolean> };
+
+export default function OwnedPlaceSpecialHours(props: Props) {
+  return <SpecialHoursEditor key={`${props.viewer}:${props.place}`} {...props} />;
 }
 
-function SpecialHoursEditor({ place, viewer }: { place: string; viewer: string }) {
+function SpecialHoursEditor({ place, viewer, onSpecialHoursMissing }: Props) {
   const cache = useQueryClient();
   const endpoint = `places/${encodeURIComponent(place)}/special-hours?${new URLSearchParams({ account: viewer })}`;
   const queryKey = ["qmaps-owned-place-special-hours", viewer, place] as const;
   const [blocked, setBlocked] = useState(false);
   const [identityChanged, setIdentityChanged] = useState(false);
-  const read = async (signal: AbortSignal) => {
-    const value = validReceipt(await ownedApiWithDeadline<unknown>(endpoint, signal), place);
-    if (!value || canonical(value.special_hours) === undefined) throw new Error("Heures spéciales non confirmées.");
-    return value;
-  };
+  const { missing, read, write, canRetry } = useOptionalOwnedSection({
+    endpoint, queryKey, checkManagement: onSpecialHoursMissing,
+    verify: value => {
+      const receipt = validReceipt(value, place);
+      return receipt && canonical(receipt.special_hours) !== undefined ? receipt : null;
+    },
+    invalid: "Heures spéciales non confirmées.",
+  });
   const result = useQuery({
     queryKey,
     queryFn: ({ signal }) => read(signal),
-    enabled: !blocked && !identityChanged,
+    enabled: !blocked && !identityChanged && !missing,
+    networkMode: "always",
     staleTime: 5_000, // Do not reread immediately after installing the verified recovery receipt.
     retry: false,
     gcTime: 0,
@@ -87,9 +94,12 @@ function SpecialHoursEditor({ place, viewer }: { place: string; viewer: string }
   const baseline = loaded ? revision(loaded.special_hours) : "";
   const draft = edit?.dates ?? parseSpecialHours(loaded?.special_hours) ?? {};
   const conflict = mustReload || (edit !== null && edit.baseline !== baseline);
-  const refused = blocked || scopeRefusal(result.error);
+  const unavailable = !loaded && result.error instanceof QmapsRequestError && result.error.status === 404;
+  const refused = blocked || missing || scopeRefusal(result.error);
   // Latch a refusal so background query success cannot reopen a previously refused scope.
-  useEffect(() => { if (scopeRefusal(result.error)) setBlocked(true); }, [result.error]);
+  useEffect(() => {
+    if (!unavailable && scopeRefusal(result.error)) setBlocked(true);
+  }, [result.error, unavailable]);
   const disabled = busy || awaiting !== null;
   const dates = Object.keys(draft).sort();
   function mutate(change: (current: SpecialHours) => SpecialHours) {
@@ -142,6 +152,7 @@ function SpecialHoursEditor({ place, viewer }: { place: string; viewer: string }
     } catch (error) {
       if (!controller.signal.aborted) {
         if (scopeRefusal(error)) setBlocked(true);
+        if (error instanceof QmapsRequestError && error.status === 404) return;
         setNotice({ ok: false, text: error instanceof Error ? error.message : "Impossible de vérifier les heures spéciales." });
       }
     } finally {
@@ -185,7 +196,7 @@ function SpecialHoursEditor({ place, viewer }: { place: string; viewer: string }
     void run(async signal => {
       if (!await verifyAccount(signal)) return;
       try {
-        const receipt = validReceipt(await ownedApiWithDeadline<unknown>(endpoint, signal, "PUT", {
+        const receipt = validReceipt(await write(signal, {
           special_hours: submitted, expected: loaded.special_hours,
         }), place);
         if (signal.aborted) return;
@@ -193,6 +204,7 @@ function SpecialHoursEditor({ place, viewer }: { place: string; viewer: string }
       } catch (error) {
         if (signal.aborted) return;
         if (staleRevision(error)) { setMustReload(true); return; }
+        throwIfUpdateNotAttempted(error, "special_hours");
         if (scopeRefusal(error) || (error instanceof QmapsRequestError && error.status !== 408 && error.status < 500)) throw error;
       }
       setAwaiting({ submitted });
@@ -202,6 +214,7 @@ function SpecialHoursEditor({ place, viewer }: { place: string; viewer: string }
   function recoverScope() {
     void run(async signal => {
       if (!await verifyAccount(signal)) return;
+      if (missing && !await canRetry(signal)) return;
       const receipt = await read(signal);
       if (awaiting) await checked(receipt, awaiting.submitted, signal);
       else await remember(receipt, signal);
@@ -210,10 +223,11 @@ function SpecialHoursEditor({ place, viewer }: { place: string; viewer: string }
   }
 
   if (identityChanged) return <p role="alert">Le compte a changé. Ouvrez de nouveau la gestion de cette fiche.</p>;
+  if (unavailable) return null;
   if (refused) return <section className="space-y-2" aria-label="Modifier mes heures spéciales">
     <p role="alert">Vérifiez votre connexion avant de relire les heures spéciales.{edit && " Votre saisie est conservée."}</p>
     {notice && <p role="alert">{notice.text}</p>}
-    <Button type="button" variant="outline" disabled={busy} onClick={recoverScope}>Vérifier ma connexion</Button>
+    <Button type="button" variant="outline" disabled={busy || result.isFetching} onClick={recoverScope}>Vérifier ma connexion</Button>
   </section>;
   if (result.isPending) return <p>Chargement des heures spéciales…</p>;
   if (!loaded) return <div className="space-y-2"><p role="alert">Impossible de charger les heures spéciales.</p>

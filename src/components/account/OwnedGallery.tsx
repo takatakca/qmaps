@@ -31,7 +31,9 @@ function readGalleryPage(value: unknown, offset: number): Page {
     photos: photos.map(row => {
       if (!row || typeof row !== "object" || Array.isArray(row) ||
         typeof row.id !== "string" || !row.id.trim()) throw invalid();
-      return { id: row.id, merchant_photo: row.merchant_photo === true, mine: row.mine === true, cover: row.cover === true };
+      const merchant = row.merchant_photo === true;
+      // Older APIs may keep the former owner's cover flag after a transfer.
+      return { id: row.id, merchant_photo: merchant, mine: row.mine === true, cover: merchant && row.cover === true };
     }),
     next: typeof next === "number" ? next : null,
   };
@@ -124,7 +126,7 @@ function ScopedGallery({ place, viewer, readOnly = false, publicCredentials }: G
       if (!request.signal.aborted) setBusy(false);
     }
   }
-  async function readCover(photo: string, signal: AbortSignal) {
+  async function readCover(photo: string, signal: AbortSignal, refused = false) {
     try {
       await cache.cancelQueries({ queryKey, exact: true });
       if (signal.aborted) return;
@@ -139,6 +141,10 @@ function ScopedGallery({ place, viewer, readOnly = false, publicCredentials }: G
       cache.setQueryData<InfiniteData<Page, number>>(queryKey, { pages: [first], pageParams: [0] });
       setCoverAttempt(null);
       setRemoval(null);
+      if (refused) {
+        setMessage("Cette photo ne peut plus servir de couverture.");
+        return;
+      }
       const current = covers[0];
       setMessage(current?.id === photo && current.mine && current.merchant_photo
         ? "La photo choisie est actuellement en couverture." : unconfirmedCover);
@@ -158,6 +164,16 @@ function ScopedGallery({ place, viewer, readOnly = false, publicCredentials }: G
         if (signal.aborted) return;
         if (refusedSession(error)) {
           setCoverAttempt({ photo, sessionRefused: true });
+          return;
+        }
+        if (error instanceof QmapsRequestError && error.status === 403) {
+          // The listing may have changed hands since this gallery was loaded.
+          await readCover(photo, signal, true);
+          return;
+        }
+        if (error instanceof QmapsRequestError && error.status === 503 && error.code === "gallery_cover_not_attempted") {
+          setCoverAttempt(null);
+          setMessage("La couverture n’a pas été modifiée. Vous pouvez réessayer.");
           return;
         }
         if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) {

@@ -1,4 +1,4 @@
-import { replaceEqualDeep, useQuery, useQueryClient } from "@tanstack/react-query";
+import { replaceEqualDeep } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -7,7 +7,8 @@ import {
   type StructuredAttributes,
 } from "@/lib/businessAttributes";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
-import { ownedApi, QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
+import { sessionRejectedError, useOwnedPlaceSection } from "@/hooks/useOwnedPlaceSection";
+import { QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
 
 // Section « commodités » de la fiche du propriétaire. Édite boolean/single/multi
 // avec les mêmes mécanismes que les autres sections (brouillon, version attendue,
@@ -26,9 +27,6 @@ const cloneAttrs = (a: StructuredAttributes): StructuredAttributes =>
 const uncertainReceipt = "Les commodités n’ont pas été entièrement confirmées. Votre saisie est conservée.";
 const revisionConflict = (error: unknown) => error instanceof QmapsRequestError && error.status === 409
   && error.message === "La fiche a changé depuis sa lecture";
-const sessionRejectedError = (error: unknown): error is QmapsRequestError => error instanceof QmapsRequestError &&
-  (error.status === 401 || (error.status === 409 && error.message === "Session modifiée"));
-
 function verifiedAmenities(value: unknown, place: string): OwnedAmenities | null {
   if (!value || typeof value !== "object" || (value as { id?: unknown }).id !== place) return null;
   const attrsRaw = (value as { attributes?: unknown }).attributes;
@@ -121,6 +119,7 @@ function AmenitiesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRej
         if (receipt && canonical(receipt.attributes) === canonical(submitted)) await saved(receipt);
         else { setAwaitingRead(submitted); await reconcile(submitted); }
       } catch (error) {
+        if (sessionRejectedError(error) || (error instanceof QmapsRequestError && error.status === 404)) return;
         if (revisionConflict(error)) await reload();
         setStatus({ ok: false, text: error instanceof Error ? error.message : "Modifications non enregistrées." });
       }
@@ -204,63 +203,23 @@ function AmenitiesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRej
   );
 }
 
-export default function OwnedPlaceAmenities({ place, viewer, onSave }: {
+export default function OwnedPlaceAmenities({ place, viewer, onSave, onManagementMissing }: {
   place: string;
   viewer: string;
   onSave?: (a: OwnedAmenities) => void;
+  onManagementMissing?: () => Promise<boolean>;
 }) {
-  const cache = useQueryClient();
-  const endpoint = `places/${encodeURIComponent(place)}/amenities?${new URLSearchParams({ account: viewer })}`;
-  const queryKey = ["qmaps-owned-place-amenities", viewer, place] as const;
-  const blockedRead = useRef<{ endpoint: string; error: QmapsRequestError } | null>(null);
-  const result = useQuery({
-    queryKey,
-    queryFn: async ({ signal }) => {
-      if (blockedRead.current?.endpoint === endpoint) throw blockedRead.current.error;
-      try {
-        const loaded = verifiedAmenities(await withOwnedRequestDeadline(signal,
-          bounded => ownedApi<unknown>(endpoint, "GET", undefined, bounded),
-        ), place);
-        if (!loaded) throw new Error("Commodités non confirmées.");
-        return loaded;
-      } catch (error) {
-        if (!signal.aborted && sessionRejectedError(error) && cache.getQueryData(queryKey)) {
-          blockedRead.current = { endpoint, error };
-        }
-        throw error;
-      }
-    },
-    networkMode: "always",
-    retry: false,
-    gcTime: 0,
-  });
-  const denied = result.error instanceof QmapsRequestError && [401, 403, 404, 409].includes(result.error.status);
-  const sessionRejected = sessionRejectedError(result.error);
-  if (result.error instanceof QmapsRequestError && result.error.status === 404) return null;
+  const { result, missing, denied, sessionRejected, unavailable, reload, save, confirm } = useOwnedPlaceSection(
+    "amenities", place, viewer, verifiedAmenities, onSave, onManagementMissing,
+  );
+  if (unavailable) return <p role="alert">Cette section n’est plus disponible. Rouvrez la gestion de la fiche.</p>;
+  if (!missing && result.error instanceof QmapsRequestError && result.error.status === 404) return null;
   if (result.isPending) return <p>Chargement des commodités à modifier…</p>;
   if (!result.data || (denied && !sessionRejected)) return <div className="space-y-2">
     <p role="alert">Impossible de charger les commodités.</p>
     {!denied && <Button type="button" variant="outline" disabled={result.isFetching} onClick={() => void result.refetch()}>Réessayer</Button>}
   </div>;
   return <AmenitiesEditor key={`${viewer}:${place}`} loaded={result.data} viewer={viewer} refreshing={result.isFetching}
-    failedRefresh={result.isError} sessionRejected={sessionRejected} reload={async (sessionVerified = false) => {
-      if (sessionVerified && blockedRead.current?.endpoint === endpoint) blockedRead.current = null;
-      const fresh = await result.refetch();
-      return fresh.isSuccess ? fresh.data : null;
-    }} save={async (attributes, expected) => {
-      let reply: unknown;
-      try {
-        reply = await withOwnedRequestDeadline(undefined,
-          signal => ownedApi<unknown>(endpoint, "PUT", { attributes, expected }, signal),
-        );
-      } catch (error) {
-        if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) throw error;
-        return null;
-      }
-      return verifiedAmenities(reply, place);
-    }} confirm={async (updated) => {
-      await cache.cancelQueries({ queryKey, exact: true });
-      cache.setQueryData(queryKey, updated);
-      onSave?.(updated);
-    }} />;
+    failedRefresh={missing || result.isError} sessionRejected={sessionRejected} reload={reload} confirm={confirm}
+    save={(attributes, expected) => save({ attributes, expected })} />;
 }

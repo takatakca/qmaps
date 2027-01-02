@@ -6,12 +6,13 @@ import {
   PublicationTerms,
 } from "@/components/account/PublisherModeration";
 import { OwnedClosure, ClosureQueue } from "@/components/account/OwnedClosure";
+import ClaimListingReturn from "@/components/account/ClaimListingReturn";
 import { ClaimQueue, OwnedClaim, OwnedClaimDecisionScope, OwnedClaimDraftScope, OwnedClaimStatusLink, OwnedUnavailableClaimHistory } from "@/components/account/OwnedClaims";
 import OwnedTransferQueue, { OwnedTransferReceiptScope } from "@/components/account/OwnedTransferQueue";
 import PhotoModeration from "@/components/account/PhotoModeration";
 import OwnedGallery from "@/components/account/OwnedGallery";
 import OwnedPlaceCreation from "@/components/account/OwnedPlaceCreation";
-import OwnedPlaceProfile from "@/components/account/OwnedPlaceProfile";
+import OwnedPlaceProfile, { type OwnedProfile } from "@/components/account/OwnedPlaceProfile";
 import OwnedPlaceHistory from "@/components/account/OwnedPlaceHistory";
 import OwnedPlaceContact from "@/components/account/OwnedPlaceContact";
 import OwnedStorefrontAction from "@/components/account/OwnedStorefrontAction";
@@ -302,13 +303,14 @@ const merchantPlaceQuery = (account: string) => ({
 });
 
 function Marketplace({ user, initialPlace = null, initialTab = "catalogue", reviewEntry = false, followClaimFor, managedEntry = false,
-  onVerifySession }: {
+  onProfileMissing, onVerifySession }: {
   user: QmapsUser;
   initialPlace?: QmapsPlace | null;
   initialTab?: MarketplaceTab;
   reviewEntry?: boolean;
   followClaimFor?: string;
   managedEntry?: boolean;
+  onProfileMissing?: () => Promise<boolean>;
   onVerifySession: () => void;
 }) {
   const cache = useQueryClient();
@@ -337,13 +339,19 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
   const [unconfirmedBookmarks, setUnconfirmedBookmarks] = useState(new Map<string, boolean>());
   const bookmarkSubmission = useRef<AbortController | null>(null);
   const selectionRevision = useRef(0);
-  const addressSelectionRevision = selectionRevision.current;
+  const selectedRevision = selectionRevision.current;
+  const updateSelectedProfile = useCallback((verified: OwnedProfile) => {
+    const description = verified.description ?? undefined;
+    setSelected(current => selectedRevision === selectionRevision.current && current?.id === verified.id &&
+      (current.name !== verified.name || current.description !== description)
+      ? { ...current, name: verified.name, description } : current);
+  }, [selectedRevision]);
   const updateSelectedAddress = useCallback((verified: OwnedAddress) => {
     const city = verified.city ?? "";
     const address = verified.address ?? undefined;
-    setSelected(current => addressSelectionRevision === selectionRevision.current && current?.id === verified.id &&
+    setSelected(current => selectedRevision === selectionRevision.current && current?.id === verified.id &&
       (current.city !== city || current.address !== address) ? { ...current, city, address } : current);
-  }, [addressSelectionRevision]);
+  }, [selectedRevision]);
   const catalogueVisit = useRef<{ id: string; request: AbortController } | null>(null);
   const stopCatalogueVisit = useCallback(() => {
     catalogueVisit.current?.request.abort();
@@ -390,6 +398,28 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     setRemovedSelection(missingSelectedGrant);
     postSessionCheck.current?.abort();
   }, [missingSelectedGrant]);
+  // These callbacks are dependencies of the editors' initial reads. Refreshing
+  // the catalogue must not restart a section read that returned 404.
+  const refreshList = list.refetch;
+  const selectedId = selected?.id;
+  const checkManagement = useCallback(async () => {
+    if (onProfileMissing) return onProfileMissing();
+    if (!selectedId) return false;
+    const latest = await refreshList();
+    return latest.isSuccess && latest.data.some(item => item.id === selectedId);
+  }, [onProfileMissing, refreshList, selectedId]);
+  // The waitlist, menu, storefront and post editors unmount if their catalogue becomes unavailable.
+  // Keep the outcome here only until a fresh catalogue or a different selection.
+  const [catalogueCheck, setCatalogueCheck] = useState<"waitlistRefused" | "waitlistUnconfirmed" | "section" | null>(null);
+  useEffect(() => setCatalogueCheck(null), [list.dataUpdatedAt, selectedRevision]);
+  function checkWaitlistManagement(refused: boolean) {
+    setCatalogueCheck(refused ? "waitlistRefused" : "waitlistUnconfirmed");
+    return checkManagement();
+  }
+  const checkSectionManagement = useCallback(() => {
+    setCatalogueCheck("section");
+    return checkManagement();
+  }, [checkManagement]);
   const postsPlace = merchantSessionRefusal || selectedGrantRemoved ? undefined : selected?.id;
   const posts = useQuery({
     queryKey: postListKey(postsPlace),
@@ -510,7 +540,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
   const requiresPostSession = postAttempt?.sessionRequired === true;
   const matchingReview = postReview?.requestId === postAttempt?.requestId ? postReview : null;
   const mode = requiresPostSession ? null : matchingReview?.mode;
-  const holdPublication = Boolean(postAttempt && (requiresPostSession || mode !== "resumed"));
+  const holdPublication = list.isRefetchError || Boolean(postAttempt && (requiresPostSession || mode !== "resumed"));
   const editorDraft = matchingReview?.restoredSession ? postAttempt : storedDraft?.text ?? postAttempt;
 
   function savePostAttempt(key: string, attempt: PostAttempt) {
@@ -622,15 +652,29 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
         // identifier and exact title, but do not reuse our request ID.
         if (!nativePlaceId(published?.id) || published.title !== title) throw new Error("Publication non confirmée");
       } catch (error) {
+        // A refusal only settles this POST. Reusing an uncertain reference
+        // still requires verifying the original publication.
+        if (!continuing && error instanceof QmapsRequestError && error.status === 503 &&
+            error.code === "post_publication_not_attempted") {
+          clearPostAttempt(key, attempt);
+          setPostFeedback(key, {
+            failed: true,
+            text: "La publication n’a pas commencé. Votre saisie est conservée. Vous pouvez réessayer.",
+          });
+          return;
+        }
         const ambiguous = !(error instanceof QmapsRequestError) || error.status === 408 || error.status >= 500;
         setPostFeedback(key, {
           failed: true,
           text: ambiguous ? "La publication n’a pas pu être confirmée. Votre saisie est conservée." : error.message,
         });
         if (ambiguous) await reviewPost(key, place, attempt, form);
-        else if (continuing && (error.status === 401 || (error.status === 409 && error.message === "Session modifiée"))) {
-          // This refusal only settles the retry, not the initial unknown write.
-          // Keep its reference on the original account/listing until a read can reconcile it.
+        else if (error.status === 403) {
+          // A 403 may also mean missing publication terms. Only the current
+          // account’s catalogue can establish whether ownership changed.
+          if (!continuing) clearPostAttempt(key, attempt);
+          if (form.isConnected && selectionRevision.current === selectedRevision) await checkSectionManagement();
+        } else if (continuing && (error.status === 401 || (error.status === 409 && error.message === "Session modifiée"))) {
           savePostAttempt(key, { ...attempt, sessionRequired: true });
         } else clearPostAttempt(key, attempt);
         return;
@@ -653,6 +697,12 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     owner={tab === "merchant"}
     viewer={user.id}
     ownerPaging={selected.owner_review_paging_available === true}
+    inWorkspace
+    onManagementMissing={tab === "merchant" ? checkManagement : undefined}
+    onVerifyOwnerSession={tab === "merchant" ? () => {
+      if (!managedEntry) navigate(ownedListingManageUrl(selected.id), { replace: true });
+      onVerifySession();
+    } : undefined}
     ownReviewRead={user.own_review_read_available === true}
     readOnly={reviewMode && Boolean(selectedExampleTitle)}
   />;
@@ -708,28 +758,41 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
           <p>{[selected.city, selected.address].filter(Boolean).join(" · ")}</p>
           {selected.description && <p>{selected.description}</p>}
           {followClaimFor === selected.id && !selectedExampleTitle &&
-            <OwnedClaimStatusLink userId={user.id} placeId={selected.id} />}
+            <OwnedClaimStatusLink userId={user.id} placeId={selected.id} onVerifySession={onVerifySession} />}
           {tab === "merchant" && !selectedExampleTitle &&
             <OwnedPublicListingLink place={selected.id} viewer={user.id} />}
           {managedPlace && !selectedExampleTitle && nativePlaceId(managedPlace.id) === managedPlace.id &&
             <Button asChild variant="outline">
               <Link to={ownedListingReviewManagementUrl(managedPlace.id)}>Gérer les avis</Link>
             </Button>}
+          {tab === "merchant" && list.isRefetchError && (!managedEntry || catalogueCheck) && (
+            <div className="space-y-2 rounded-md border p-3">
+              <p role="alert">
+                {catalogueCheck === "waitlistRefused" && "La modification de la liste d’attente a été refusée. "}
+                {catalogueCheck === "waitlistUnconfirmed" && "Le réglage de la liste d’attente reste à confirmer. "}
+                Impossible de vérifier vos droits de gestion.
+              </p>
+              <Button type="button" variant="outline" disabled={list.isFetching} onClick={() => void checkManagement()}>
+                Revérifier mes droits
+              </Button>
+            </div>
+          )}
           {waitlistQueueAvailable && !selectedExampleTitle &&
             managedPlace?.waitlist_settings_available === true &&
-            <OwnedWaitlistSettings key={`${user.id}:${selected.id}`} place={selected.id} viewer={user.id} />}
+            <OwnedWaitlistSettings key={`waitlist-settings:${user.id}:${selected.id}`} place={selected.id} viewer={user.id}
+              checkManagement={checkWaitlistManagement} />}
           {waitlistQueueAvailable && !selectedExampleTitle &&
-            <OwnedWaitlistQueue place={selected.id} viewer={user.id} />}
+            <OwnedWaitlistQueue place={selected.id} viewer={user.id} onManagementMissing={checkSectionManagement} />}
           {tab === "merchant" && !selectedExampleTitle && (
             <OwnedPlaceProfile
               key={`${user.id}:${selected.id}`}
               place={selected.id}
               viewer={user.id}
               showSubscription={managedPlace?.id === selected.id}
+              onProfileVerified={updateSelectedProfile}
+              onProfileMissing={checkManagement}
               onSave={profile => {
-                setSelected(current => current?.id === profile.id
-                  ? { ...current, name: profile.name, description: profile.description ?? undefined }
-                  : current);
+                updateSelectedProfile(profile);
                 void list.refetch();
               }}
             />
@@ -739,24 +802,27 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               key={`history:${user.id}:${selected.id}`}
               place={selected.id}
               viewer={user.id}
+              onManagementMissing={checkManagement}
             />
           )}
           {!selectedExampleTitle && managedPlace?.owner_operating_status_available === true &&
             <OwnedOperatingStatus key={`operating:${user.id}:${managedPlace.id}`} place={managedPlace.id}
-              viewer={user.id} disabled={list.isFetching} />}
+              viewer={user.id} disabled={list.isFetching} onManagementMissing={checkManagement} />}
           {!selectedExampleTitle && managedPlace?.owner_storefront_action_available === true &&
             <OwnedStorefrontAction key={`storefront:${user.id}:${managedPlace.id}`} place={managedPlace.id}
-              viewer={user.id} disabled={list.isFetching} />}
+              viewer={user.id} disabled={list.isFetching} onManagementMissing={checkSectionManagement} />}
           {!selectedExampleTitle && managedPlace?.owner_menu_draft_available === true &&
             <OwnedMenuDraft place={managedPlace.id} viewer={user.id} disabled={list.isFetching} />}
           {!selectedExampleTitle && managedPlace?.owner_menu_availability_available === true &&
             <OwnedMenuAvailability key={`menu-availability:${user.id}:${managedPlace.id}`} place={managedPlace.id}
-              viewer={user.id} disabled={list.isFetching} canEditDraft={managedPlace.owner_menu_draft_edit_available === true} />}
+              viewer={user.id} disabled={list.isFetching} canEditDraft={managedPlace.owner_menu_draft_edit_available === true}
+              onManagementMissing={checkSectionManagement} />}
           {tab === "merchant" && !selectedExampleTitle && (
             <OwnedPlaceContact
               key={`contact:${user.id}:${selected.id}`}
               place={selected.id}
               viewer={user.id}
+              onContactMissing={checkManagement}
             />
           )}
           {tab === "merchant" && !selectedExampleTitle && (
@@ -765,6 +831,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               place={selected.id}
               viewer={user.id}
               onAddressVerified={updateSelectedAddress}
+              onAddressMissing={checkManagement}
               onSave={updateSelectedAddress}
             />
           )}
@@ -773,6 +840,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               key={`categories:${user.id}:${selected.id}`}
               place={selected.id}
               viewer={user.id}
+              onManagementMissing={checkManagement}
             />
           )}
           {tab === "merchant" && !selectedExampleTitle && (
@@ -780,6 +848,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               key={`hours:${user.id}:${selected.id}`}
               place={selected.id}
               viewer={user.id}
+              onHoursMissing={checkManagement}
             />
           )}
           {tab === "merchant" && !selectedExampleTitle && (
@@ -787,6 +856,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               key={`amenities:${user.id}:${selected.id}`}
               place={selected.id}
               viewer={user.id}
+              onManagementMissing={checkManagement}
             />
           )}
           {tab === "merchant" && !selectedExampleTitle && (
@@ -794,6 +864,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               key={`attributes:${user.id}:${selected.id}`}
               place={selected.id}
               viewer={user.id}
+              onManagementMissing={checkManagement}
             />
           )}
           {tab === "merchant" && !selectedExampleTitle && (
@@ -801,6 +872,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               key={`special-hours:${user.id}:${selected.id}`}
               place={selected.id}
               viewer={user.id}
+              onSpecialHoursMissing={checkManagement}
             />
           )}
           {reviewMode && reviews}
@@ -913,7 +985,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
             available={!!managedPlace && !selectedExampleTitle && managedPlace.owner_post_withdrawal_available === true}
             editAvailable={!!managedPlace && !selectedExampleTitle && managedPlace.owner_post_edit_available === true}
             posts={posts.isSuccess ? posts.data : []} refreshing={posts.isFetching || list.isFetching}
-            onVerifySession={onVerifySession} onWithdrawn={id => {
+            onManagementMissing={checkSectionManagement} onVerifySession={onVerifySession} onWithdrawn={id => {
               const queryKey = postListKey(selected.id);
               void cache.cancelQueries({ queryKey, exact: true }).then(() => {
                 cache.setQueryData<PublishedPost[]>(queryKey, rows => rows?.filter(row => row.id !== id));
@@ -1021,15 +1093,27 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
   user: QmapsUser; placeId: string; reviewEntry: boolean; claimEntry: boolean; photoEntry: boolean; waitlistEntry: boolean;
   claimFollowup: boolean; claimHistory: boolean; onVerifySession: () => void;
 }) {
+  const [checkingEligibility, setCheckingEligibility] = useState(false);
   const place = useQuery({
     queryKey: ["qmaps-linked-place", user.id, placeId],
-    queryFn: ({ signal }) => ownedApiWithDeadline<QmapsPlace>("places/" + placeId, signal),
+    queryFn: ({ signal }) => {
+      const account = claimEntry ? "?" + new URLSearchParams({ account: user.id }) : "";
+      return ownedApiWithDeadline<QmapsPlace>("places/" + placeId + account, signal);
+    },
     networkMode: "always",
+    refetchOnMount: claimEntry ? "always" : true,
     retry: false,
   });
-  if (place.isPending) return <p>Chargement de la fiche…</p>;
+  const refreshUnavailable = async () => {
+    const latest = await place.refetch({ cancelRefetch: false });
+    return latest.isSuccess ? latest.data?.operating_status === null :
+      latest.error instanceof QmapsRequestError && latest.error.status === 404;
+  };
+  // A listing can leave the directory between the catalogue and the claim.
+  // Wait on entry only so background refreshes do not unmount an active draft.
+  if (place.isPending || (claimEntry && !place.isFetchedAfterMount)) return <p>Chargement de la fiche…</p>;
   if (place.isError) {
-    const expiredSession = claimEntry && place.error instanceof QmapsRequestError && place.error.status === 401;
+    const expiredSession = claimEntry && merchantCatalogueSessionRefused(place.error);
     const unavailable = <div role="alert" className="space-y-2">
       <p>{place.error.message}</p>
       {expiredSession
@@ -1039,9 +1123,11 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
     </div>;
     if (claimHistory && !(placeId in exampleListings) && place.error instanceof QmapsRequestError && place.error.status === 404) {
       return <OwnedUnavailableClaimHistory userId={user.id} placeId={placeId} unavailable={unavailable}
+        refreshListing={refreshUnavailable} checkingListing={place.isFetching}
         onVerifySession={onVerifySession} />;
     }
-    return unavailable;
+    // A temporary listing failure must not discard a refusal or a pending withdrawal option.
+    if (!checkingEligibility || !place.isRefetchError || !temporaryCatalogueFailure(place.error)) return unavailable;
   }
   if (waitlistEntry) {
     const listing = place.data;
@@ -1068,14 +1154,33 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
       return <div className="space-y-2">
         <p role="alert">Impossible de vérifier la fiche à revendiquer.</p>
         <Button variant="outline" disabled={place.isFetching} onClick={() => void place.refetch()}>Réessayer</Button>{" "}
-        <Link className="underline" to={ownedListingUrl(placeId)}>Retour à la fiche</Link>
+        <ClaimListingReturn placeId={placeId} />
       </div>;
-    return exampleListingTitle(listing) ? (
+    if (exampleListingTitle(listing)) return (
       <section className="space-y-2">
         <p>Une fiche d’exemple ne peut pas faire l’objet d’une demande de gestion.</p>
-        <Link className="underline" to={ownedListingUrl(placeId)}>Retour à la fiche</Link>
+        <ClaimListingReturn placeId={placeId} />
       </section>
-    ) : <OwnedClaim key={user.id + placeId} userId={user.id} place={{ ...listing, id: placeId }} onVerifySession={onVerifySession} />;
+    );
+    // The canonical URL can resolve an active row outside the directory.
+    // Only explicit null means unlisted. Older APIs omit this field.
+    if (listing.operating_status === null) {
+      const unavailable = <div className="space-y-2">
+        <p>Cette fiche n’est pas accessible dans l’annuaire.</p>
+        <Link className="underline" to="/compte">Retour au catalogue</Link>
+      </div>;
+      return claimHistory
+        ? <OwnedUnavailableClaimHistory userId={user.id} placeId={placeId} unavailable={unavailable}
+          refreshListing={refreshUnavailable} checkingListing={place.isFetching} onVerifySession={onVerifySession} />
+        : unavailable;
+    }
+    return <OwnedClaim key={user.id + placeId} userId={user.id} place={{ ...listing, id: placeId }} onVerifySession={onVerifySession}
+      recheckListing={async status => {
+        setCheckingEligibility(status === "rejected" || status === "pending" || status === "none");
+        const latest = await place.refetch();
+        if (!temporaryCatalogueFailure(latest.error)) setCheckingEligibility(false);
+        return latest.isSuccess && latest.data?.id === placeId && latest.data.operating_status !== null ? latest.data : null;
+      }} />;
   }
   if (photoEntry) {
     const listing = place.data;
@@ -1113,6 +1218,9 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
     followClaimFor={claimFollowup && place.data?.id === placeId ? placeId : undefined} />;
 }
 
+const temporaryCatalogueFailure = (error: unknown) => error instanceof TypeError ||
+  (error instanceof QmapsRequestError && (error.status === 408 || error.status >= 500));
+
 function ManagedMarketplace({ user, placeId, reviewsOnly = false, onVerifySession }: {
   user: QmapsUser;
   placeId: string;
@@ -1122,9 +1230,20 @@ function ManagedMarketplace({ user, placeId, reviewsOnly = false, onVerifySessio
   // A claim result or a URL is not current ownership. Only the private
   // merchant catalogue can select the listing for this account.
   const places = useQuery({ ...merchantPlaceQuery(user.id), refetchOnMount: "always" });
+  // Only an editor already open for this account and place may keep its
+  // draft during a temporary outage. Never open a direct link from cache.
+  const [checkingProfile, setCheckingProfile] = useState(false);
+  const refreshPlaces = places.refetch;
+  const checkProfile = useCallback(async () => {
+    setCheckingProfile(true);
+    const latest = await refreshPlaces();
+    if (!temporaryCatalogueFailure(latest.error)) setCheckingProfile(false);
+    return latest.isSuccess && latest.data.some(item => item.id === placeId);
+  }, [placeId, refreshPlaces]);
+  const keepDraft = checkingProfile && places.isRefetchError && temporaryCatalogueFailure(places.error);
   if (places.isPending || !places.isFetchedAfterMount)
     return <p>Vérification de la gestion de cette fiche…</p>;
-  if (places.isError) {
+  if (places.isError && !keepDraft) {
     const { error } = places;
     // Repeating the same account-bound read cannot recover a changed session.
     const needsSession = merchantCatalogueSessionRefused(error);
@@ -1150,10 +1269,11 @@ function ManagedMarketplace({ user, placeId, reviewsOnly = false, onVerifySessio
       </nav>
       <PublicationTerms key={user.id} userId={user.id} />
       <OwnedReviews key={`${user.id}:${placeId}`} place={placeId} owner viewer={user.id}
-        ownerPaging={place.owner_review_paging_available === true} />
+        ownerPaging={place.owner_review_paging_available === true} inWorkspace onVerifyOwnerSession={onVerifySession} />
     </section>
   );
-  return <Marketplace user={user} initialTab="merchant" initialPlace={place} managedEntry onVerifySession={onVerifySession} />;
+  return <Marketplace user={user} initialTab="merchant" initialPlace={place} managedEntry onVerifySession={onVerifySession}
+    onProfileMissing={checkProfile} />;
 }
 
 function verifiedBrowserAccount(current: QmapsUser): QmapsUser {
@@ -1443,7 +1563,7 @@ export default function OwnedWorkspace() {
                     ? <ManagedMarketplace key={user.id + ":" + placeId + ":" + reviewManagementEntry}
                       user={user} placeId={placeId} reviewsOnly={reviewManagementEntry}
                       onVerifySession={() => void refresh()} />
-                    : <LinkedMarketplace key={user.id + placeId} user={user} placeId={placeId} reviewEntry={reviewEntry}
+                    : <LinkedMarketplace key={user.id + ":" + placeId + ":" + claimEntry} user={user} placeId={placeId} reviewEntry={reviewEntry}
                       claimEntry={claimEntry} photoEntry={photoEntry} waitlistEntry={waitlistEntry}
                       claimFollowup={claimFollowup} claimHistory={claimHistory} onVerifySession={() => void refresh()} />
                   : <Marketplace key={user.id + "-" + initialTab} user={user} initialTab={initialTab} reviewEntry={reviewEntry}

@@ -28,13 +28,14 @@ function exactFields(value: unknown, place: string, id: string): PublishedPostFi
   return { title: value.title, body: value.body };
 }
 
-export default function OwnedPostEditor({ viewer, place, id, refreshing, onSaved, onClose }: {
+export default function OwnedPostEditor({ viewer, place, id, refreshing, onSaved, onClose, onManagementMissing }: {
   viewer: string;
   place: string;
   id: string;
   refreshing: boolean;
   onSaved: (fields: PublishedPostFields) => void;
   onClose: () => void;
+  onManagementMissing: () => Promise<boolean>;
 }) {
   const path = `places/${encodeURIComponent(place)}/posts/${encodeURIComponent(id)}/content?${new URLSearchParams({ account: viewer })}`;
   const query = useQuery({
@@ -62,6 +63,12 @@ export default function OwnedPostEditor({ viewer, place, id, refreshing, onSaved
       write.current?.abort();
     };
   }, []);
+
+  // A missing post can also mean the listing changed hands. Only the
+  // account's catalogue can confirm whether to close the whole workspace.
+  useEffect(() => {
+    if (query.error instanceof QmapsRequestError && query.error.status === 404) void onManagementMissing();
+  }, [query.error, onManagementMissing]);
 
   const expected = baseline ?? query.data;
   const fields = draft ?? expected;
@@ -133,9 +140,14 @@ export default function OwnedPostEditor({ viewer, place, id, refreshing, onSaved
       if (sessionRefused(error)) {
         setPhase("refused");
         setNote("Vérifiez votre session pour retrouver l’actualité. Votre saisie est conservée.");
+      } else if (error instanceof QmapsRequestError && error.status === 503 && error.code === "post_edit_not_attempted") {
+        setAttempt(null);
+        setPhase("editing");
+        setNote("L’actualité n’a pas été modifiée. Votre saisie est conservée. Vous pouvez réessayer.");
       } else if (!(error instanceof QmapsRequestError) || error.status === 408 || error.status === 409 || error.status >= 500) {
         await reconcile(next);
       } else {
+        if (error.status === 404) void onManagementMissing();
         setPhase(error.status === 404 ? "uncertain" : "editing");
         setNote(error.message);
       }

@@ -5,7 +5,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { splitAddressUnit, addressMoved, type AddressValues } from "@/lib/businessAddress";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
-import { ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
+import { QmapsRequestError } from "@/lib/ownedApi";
+import { useOptionalOwnedSection } from "./useOptionalOwnedSection";
 
 // Section « adresse » (adresse, ville, province, code postal) de la fiche du
 // propriétaire. Reprend les mécanismes d'OwnedPlaceProfile/Contact : brouillon,
@@ -152,7 +153,8 @@ function AddressEditor({ address: current, viewer, refreshing, failedRefresh, se
           await reconcile(intended, signal);
         }
       } catch (error) {
-        if (signal.aborted || sessionRejectedError(error)) return;
+        if (signal.aborted || sessionRejectedError(error)
+          || (error instanceof QmapsRequestError && error.status === 404)) return;
         if (revisionConflict(error)) await reload(signal);
         if (!signal.aborted) setStatus({ ok: false, text: error instanceof Error ? error.message : "Modifications non enregistrées." });
       }
@@ -240,22 +242,22 @@ function AddressEditor({ address: current, viewer, refreshing, failedRefresh, se
   );
 }
 
-export default function OwnedPlaceAddress({ place, viewer, onAddressVerified, onSave }: {
+export default function OwnedPlaceAddress({ place, viewer, onAddressVerified, onSave, onAddressMissing }: {
   place: string;
   viewer: string;
   onAddressVerified?: (address: OwnedAddress) => void;
   onSave?: (address: OwnedAddress) => void;
+  onAddressMissing?: () => Promise<boolean>;
 }) {
   const cache = useQueryClient();
   const endpoint = `places/${encodeURIComponent(place)}/address?${new URLSearchParams({ account: viewer })}`;
   const queryKey = ["qmaps-owned-place-address", viewer, place] as const;
   const blockedRead = useRef<{ endpoint: string; error: QmapsRequestError } | null>(null);
   const [refusedWrite, setRefusedWrite] = useState<typeof blockedRead.current>(null);
-  async function readAddress(signal: AbortSignal) {
-    const address = verifiedAddress(await ownedApiWithDeadline<unknown>(endpoint, signal), place);
-    if (!address) throw new Error("Adresse non confirmée.");
-    return address;
-  }
+  const { missing, read: readAddress, write, canRetry } = useOptionalOwnedSection({
+    endpoint, queryKey, checkManagement: onAddressMissing,
+    verify: value => verifiedAddress(value, place), invalid: "Adresse non confirmée.",
+  });
   const result = useQuery({
     queryKey,
     queryFn: async ({ signal }) => {
@@ -269,6 +271,9 @@ export default function OwnedPlaceAddress({ place, viewer, onAddressVerified, on
         throw error;
       }
     },
+    refetchOnWindowFocus: !missing,
+    refetchOnReconnect: !missing,
+    networkMode: "always",
     retry: false,
     gcTime: 0,
   });
@@ -276,13 +281,13 @@ export default function OwnedPlaceAddress({ place, viewer, onAddressVerified, on
   const sessionRejected = sessionRejectedError(result.error) || rejectedWrite !== null;
   // Observe the existing exact read and the editor's confirmed receipt in the
   // same cache. Do not send an extra read or promote a pre-mount cache entry.
-  const verified = !sessionRejected && result.isSuccess && result.isFetchedAfterMount && !result.isFetching
+  const verified = !sessionRejected && !missing && result.isSuccess && result.isFetchedAfterMount && !result.isFetching
     ? result.data : undefined;
   useEffect(() => {
     if (verified) onAddressVerified?.(verified);
   }, [onAddressVerified, verified]);
   const denied = result.error instanceof QmapsRequestError && [401, 403, 409].includes(result.error.status);
-  if (result.error instanceof QmapsRequestError && result.error.status === 404) return null;
+  if (!result.data && result.error instanceof QmapsRequestError && result.error.status === 404) return null;
   if (result.isPending) return <p>Chargement de l’adresse à modifier…</p>;
   if (!result.data || (denied && !sessionRejected)) return <div className="space-y-2">
     <p role="alert">Impossible de charger le formulaire d’adresse.</p>
@@ -290,7 +295,8 @@ export default function OwnedPlaceAddress({ place, viewer, onAddressVerified, on
       onClick={() => void result.refetch()}>Réessayer</Button>}
   </div>;
   return <AddressEditor key={`${viewer}:${place}`} address={result.data} viewer={viewer} refreshing={result.isFetching}
-    failedRefresh={result.isError} sessionRejected={sessionRejected} reload={async (signal, sessionVerified = false) => {
+    failedRefresh={result.isError || missing} sessionRejected={sessionRejected} reload={async (signal, sessionVerified = false) => {
+      if (missing && !await canRetry(signal)) return null;
       if (sessionVerified && rejectedWrite) {
         // The authorized read runs independently while passive refetches stay blocked.
         const fresh = await readAddress(signal);
@@ -308,7 +314,7 @@ export default function OwnedPlaceAddress({ place, viewer, onAddressVerified, on
     }} save={async (changes, expected, signal) => {
       let reply: unknown;
       try {
-        reply = await ownedApiWithDeadline<unknown>(endpoint, signal, "PUT", { ...changes, expected });
+        reply = await write(signal, { ...changes, expected });
       } catch (error) {
         if (!signal.aborted && sessionRejectedError(error)) {
           const refusal = { endpoint, error };

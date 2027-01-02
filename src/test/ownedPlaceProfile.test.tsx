@@ -224,6 +224,87 @@ describe("édition dans Mon commerce", () => {
     expect(onSave).toHaveBeenCalledWith(saved);
   });
 
+  it.each([
+    [401, "Connexion requise"],
+    [409, "Session modifiée"],
+  ] as const)("vérifie le compte avant de reprendre la première lecture refusée (%i)", async (code, message) => {
+    const profile = { id: place, name: "Marché du quartier", description: null };
+    const onSave = vi.fn();
+    api.mockRejectedValueOnce(new QmapsRequestError(code, message))
+      .mockRejectedValueOnce(new QmapsRequestError(401, "Connexion requise"))
+      .mockResolvedValueOnce({ id: viewer }).mockResolvedValueOnce(profile);
+    await mount(onSave, false);
+    await vi.waitFor(() => expect(host).toHaveTextContent("Vérifiez votre connexion avant de relire la fiche."));
+    await act(async () => client.refetchQueries({ queryKey: ["qmaps-owned-place-profile", viewer, place] }));
+    await vi.waitFor(() => expect(host.querySelector("button")).toBeEnabled());
+    expect(api).toHaveBeenCalledTimes(1);
+    await profileButton("Vérifier ma connexion");
+    await vi.waitFor(() => expect(host).toHaveTextContent("Reconnectez-vous au compte"));
+    expect(host.querySelector("form")).toBeNull();
+    await profileButton("Vérifier ma connexion");
+    await vi.waitFor(() => expect(host.querySelector("#owned-profile-name")).toHaveValue(profile.name));
+    expect(api.mock.calls.map(([path, method]) => [path, method])).toEqual([
+      [endpoint, "GET"], ["me", "GET"], ["me", "GET"], [endpoint, "GET"],
+    ]);
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("ne relit pas le profil après un changement de compte pendant la première lecture", async () => {
+    api.mockRejectedValueOnce(new QmapsRequestError(409, "Session modifiée")).mockResolvedValueOnce({ id: "other" });
+    await mount(undefined, false);
+    await vi.waitFor(() => expect(host.querySelector("button")).toHaveTextContent("Vérifier ma connexion"));
+    await profileButton("Vérifier ma connexion");
+    await vi.waitFor(() => expect(host).toHaveTextContent("Le compte a changé."));
+    expect(host.querySelector("form,button")).toBeNull();
+    expect(api.mock.calls.map(([path]) => path)).toEqual([endpoint, "me"]);
+  });
+
+  it("limite la durée de vérification du compte et permet une nouvelle tentative", async () => {
+    vi.useFakeTimers();
+    api.mockRejectedValueOnce(new QmapsRequestError(401, "Connexion requise"))
+      .mockImplementationOnce(() => new Promise(() => {}))
+      .mockResolvedValueOnce({ id: viewer })
+      .mockResolvedValueOnce({ id: place, name: "Atelier", description: null });
+    await mount(undefined, false);
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    await profileButton("Vérifier ma connexion");
+    expect(host.querySelector("button")).toBeDisabled();
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(api.mock.calls[1][3]?.aborted).toBe(true);
+    expect(host).toHaveTextContent("Impossible de vérifier la session.");
+    await profileButton("Vérifier ma connexion");
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    expect(host.querySelector("#owned-profile-name")).toHaveValue("Atelier");
+    expect(api.mock.calls.map(([path]) => path)).toEqual([endpoint, "me", "me", endpoint]);
+  });
+
+  it("annule la vérification initiale si une autre fiche est sélectionnée", async () => {
+    let finish!: (reply: unknown) => void;
+    const next = { id: "a1000000-0000-4000-8000-000000000003", name: "Seconde fiche", description: null };
+    api.mockRejectedValueOnce(new QmapsRequestError(401, "Connexion requise"))
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce(next);
+    await mount(undefined, false);
+    await vi.waitFor(() => expect(host.querySelector("button")).toBeEnabled());
+    await profileButton("Vérifier ma connexion");
+    await act(async () => root.render(<QueryClientProvider client={client}>
+      <OwnedPlaceProfile place={next.id} viewer={viewer} />
+    </QueryClientProvider>));
+    await vi.waitFor(() => expect(host.querySelector("#owned-profile-name")).toHaveValue(next.name));
+    expect(api.mock.calls[1][3]?.aborted).toBe(true);
+    await act(async () => finish({ id: viewer }));
+    expect(api.mock.calls.map(([path]) => path)).toEqual([endpoint, "me", `places/${next.id}/profile?account=${viewer}`]);
+    expect(host.querySelector("#owned-profile-name")).toHaveValue(next.name);
+  });
+
+  it.each([403, 404, 409])("ne confond pas le refus de la fiche (%i) avec un refus de session", async code => {
+    api.mockRejectedValueOnce(new QmapsRequestError(code, "Fiche indisponible"));
+    await mount(undefined, false);
+    await vi.waitFor(() => expect(host).not.toHaveTextContent("Chargement"));
+    expect(host.querySelector("form,button")).toBeNull();
+    expect(api).toHaveBeenCalledTimes(1);
+  });
+
   it.each(["unavailable", "incorrect listing"])("retries the initial profile read when %s", async scenario => {
     const profile = { id: place, name: "Marché", description: null };
     if (scenario === "unavailable") api.mockRejectedValueOnce(new QmapsRequestError(503, "Service indisponible"));

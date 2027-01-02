@@ -10,6 +10,7 @@ type Attempt = { draft: Draft; key: string; keyed: boolean };
 type Message = { error: boolean; text: string };
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const exactKey = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const sessionChanged = "La session QMAPS a changé. Retrouvez le compte initial avant de réessayer. Votre saisie est conservée.";
 const unconfirmed = "La création n’a pas été confirmée. Votre saisie est conservée.";
 const legacy = "Cette version ne peut pas confirmer ce reçu. Relisez vos commerces avant de préparer une autre fiche.";
 
@@ -61,8 +62,7 @@ export default function OwnedPlaceCreation({ account, disabled, refresh, onCreat
         "Votre session QMAPS a expiré. Reconnectez-vous avant de réessayer. Votre saisie est conservée.");
       throw error;
     }
-    if (current?.id !== account) throw new Error(
-      "La session QMAPS a changé. Retrouvez le compte initial avant de réessayer. Votre saisie est conservée.");
+    if (current?.id !== account) throw new Error(sessionChanged);
     return current.place_creation_request_available === true;
   }
 
@@ -104,7 +104,7 @@ export default function OwnedPlaceCreation({ account, disabled, refresh, onCreat
       setReviewed(false);
       let result: unknown;
       try {
-        result = await ownedApiWithDeadline(next.keyed ? creation + query : "places", signal, "POST",
+        result = await ownedApiWithDeadline((next.keyed ? creation : "places") + query, signal, "POST",
           next.keyed ? { ...draft, requestId: next.key } : draft);
       } catch (error) {
         if (signal.aborted) return;
@@ -112,6 +112,7 @@ export default function OwnedPlaceCreation({ account, disabled, refresh, onCreat
           // In the mixed fleet, an old endpoint can refuse the dedicated path,
           // but an earlier ambiguous attempt must not fall back to legacy writes.
           if (!attempt && (!next.keyed || error.status !== 404)) remember(null);
+          if (!next.keyed && error.status === 409 && error.message === "Session modifiée") throw new Error(sessionChanged);
           throw error;
         }
         setMessage({ error: true, text: unconfirmed });
@@ -148,7 +149,7 @@ export default function OwnedPlaceCreation({ account, disabled, refresh, onCreat
     });
   }
 
-  return <details className="rounded-lg border p-4" open={attempt ? true : undefined}>
+  return <details className="rounded-lg border p-4" open={attempt || message?.error ? true : undefined}>
     <summary className="cursor-pointer font-semibold">Créer ma fiche</summary>
     <form key={formVersion} className="mt-4 space-y-2" aria-busy={busy} onSubmit={submit}>
       {fields.map(([key, title, max]) => <div key={key}>

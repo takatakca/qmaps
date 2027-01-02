@@ -20,7 +20,7 @@ const empty = { placeId: "", currentOwnerId: "", requestedOwnerId: "", reason: "
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const isId = (value: unknown): value is string => typeof value === "string" && value.length === 36 && uuid.test(value);
 
-function confirmReceipt(value: unknown, attempt: TransferInitiationAttempt) {
+function confirmReceipt(value: unknown, attempt: TransferInitiationAttempt): value is { id: string } {
   return !!value && typeof value === "object" && "id" in value && isId(value.id) &&
     "requestId" in value && value.requestId === attempt.requestId &&
     "placeId" in value && value.placeId === attempt.placeId &&
@@ -50,7 +50,7 @@ export default function OwnedTransferInitiation({ userId, visible, disabled, att
   userId: string; visible: boolean; disabled: boolean;
   attempt: TransferInitiationAttempt | null;
   setAttempt: (attempt: TransferInitiationAttempt | null) => void;
-  onRefused: (failure: QmapsRequestError) => void; onCreated: () => void;
+  onRefused: (failure: QmapsRequestError) => void; onCreated: (transferId: string | null) => void;
 }) {
   const scope = "?" + new URLSearchParams({ account: userId });
   const [prepared, setPrepared] = useState(false);
@@ -58,7 +58,7 @@ export default function OwnedTransferInitiation({ userId, visible, disabled, att
   const [review, setReview] = useState<Review | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{ success: boolean; text: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const running = useRef<AbortController | null>(null);
   useEffect(() => () => running.current?.abort(), []);
   useEffect(() => { if (!visible) { setConfirmed(false); setReview(null); } }, [visible]);
@@ -75,7 +75,7 @@ export default function OwnedTransferInitiation({ userId, visible, disabled, att
     running.current = controller;
     setBusy(true);
     void task(controller.signal).catch(() => {
-      if (!controller.signal.aborted) setNotice({ success: false, text: "Impossible de vérifier la préparation du transfert." });
+      if (!controller.signal.aborted) setError("Impossible de vérifier la préparation du transfert.");
     }).finally(() => {
       running.current = null;
       if (!controller.signal.aborted) setBusy(false);
@@ -89,8 +89,7 @@ export default function OwnedTransferInitiation({ userId, visible, disabled, att
     setConfirmed(false);
     setPrepared(false);
     setDraft(empty);
-    setNotice({ success: true, text: "La demande de transfert a été créée. L’attribution n’a pas été modifiée par cette demande." });
-    onCreated();
+    onCreated(value.id);
     return true;
   }
 
@@ -109,7 +108,7 @@ export default function OwnedTransferInitiation({ userId, visible, disabled, att
       setAttempt(expected);
       setConfirmed(false);
       setReview(null);
-      setNotice(null);
+      setError(null);
       try {
         const value = await request(route + scope, signal, "POST", { ...expected, confirmed: true });
         if (signal.aborted || finish(value, expected, signal)) return;
@@ -120,8 +119,8 @@ export default function OwnedTransferInitiation({ userId, visible, disabled, att
         if (failure instanceof QmapsRequestError && ([400, 404, 422].includes(failure.status) ||
             (failure.status === 409 && failure.message === creationConflict))) {
           setAttempt(null);
-          setNotice({ success: false, text: failure.status === 404
-            ? "La création de transferts n’est pas disponible sur ce serveur." : failure.message });
+          setError(failure.status === 404
+            ? "La création de transferts n’est pas disponible sur ce serveur." : failure.message);
           return;
         }
       }
@@ -132,7 +131,7 @@ export default function OwnedTransferInitiation({ userId, visible, disabled, att
 
   if (!visible) return null;
   return <div className="space-y-3 rounded border p-3" role="group" aria-label="Préparer une demande de transfert">
-    {notice && <p role={notice.success ? "status" : "alert"}>{notice.text}</p>}
+    {error && <p role="alert">{error}</p>}
     {attempt ? <div className="space-y-2">
       <p role={busy ? "status" : "alert"}>Le reçu de création reste à vérifier. La demande n’est pas renvoyée.</p>
       <Button type="button" variant="outline" disabled={busy || disabled}
@@ -163,12 +162,12 @@ export default function OwnedTransferInitiation({ userId, visible, disabled, att
       </label>
       {parties.currentOwnerId && parties.currentOwnerId === parties.requestedOwnerId && <p role="alert">Les comptes doivent être distincts.</p>}
       <div className="flex flex-wrap gap-2">
-        <Button type="button" disabled={!valid || disabled || busy} onClick={() => { setNotice(null); setReview({ ...parties, reason }); }}>
+        <Button type="button" disabled={!valid || disabled || busy} onClick={() => { setError(null); setReview({ ...parties, reason }); }}>
           Examiner la nouvelle demande
         </Button>
-        <Button type="button" variant="ghost" onClick={() => { setPrepared(false); setDraft(empty); setNotice(null); }}>Abandonner la préparation</Button>
+        <Button type="button" variant="ghost" onClick={() => { setPrepared(false); setDraft(empty); setError(null); }}>Abandonner la préparation</Button>
       </div>
-    </div> : <Button type="button" variant="outline" disabled={disabled} onClick={() => { setPrepared(true); setNotice(null); }}>
+    </div> : <Button type="button" variant="outline" disabled={disabled} onClick={() => { setPrepared(true); setError(null); onCreated(null); }}>
       Préparer un transfert
     </Button>}
   </div>;

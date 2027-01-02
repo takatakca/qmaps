@@ -120,6 +120,102 @@ describe("correcting an existing menu draft", () => {
     expect(editor()).toHaveTextContent(lost ? "Le contenu actuel correspond à vos corrections." : "Corrections enregistrées.");
     expect(reads()).toEqual([["GET", firstPage], ["GET", editItem], ["PUT", editItem], ...(lost ? [["GET", editItem]] : [])]);
   });
+  const notAttempted = { error: "Correction indisponible", code: "menu_draft_content_not_attempted" };
+  it.each(["direct", "lecture interrompue", "connexion modifiée"])("restores the entry after a correction explicitly not attempted (%s)", async mode => {
+    let writes = 0;
+    let current = viewer;
+    let interrupted = false;
+    const reads = await mount((req, url) => {
+      if (url === firstPage) return Response.json(list());
+      if (req.method === "PUT") {
+        return ++writes === 1 ? Response.json(notAttempted, { status: 503 }) : Response.json(updated);
+      }
+      if (writes && !interrupted) {
+        interrupted = true;
+        if (mode === "lecture interrompue") return failed(503, "Lecture indisponible");
+        if (mode === "connexion modifiée") return failed(409, "Session modifiée");
+      }
+      return Response.json(old);
+    }, { user: () => current });
+    await openEdit();
+    await editInput("name", " Tarte du marché ");
+    await editInput("description", "Bol du jour ");
+    await editInput("category", " Entrées");
+    await editInput("price", "");
+    await click("Vérifier les corrections");
+    await click("Enregistrer les corrections");
+    expect(reads()).toEqual([["GET", firstPage], ["GET", editItem], ["PUT", editItem], ["GET", editItem]]);
+    if (mode !== "direct") {
+      expect(editor()?.querySelector("input,textarea")).toBeNull();
+      expect(editor()).not.toHaveTextContent(updated.name);
+      if (mode === "connexion modifiée") {
+        current = other;
+        await click("Vérifier ma connexion");
+        expect(reads()).toHaveLength(4);
+        expect(editor()?.querySelector("input,textarea")).toBeNull();
+        current = viewer;
+        await click("Vérifier ma connexion");
+      } else await click("Relire les corrections");
+      expect(reads().slice(4)).toEqual([["GET", editItem]]);
+    }
+    expect(editor()).toHaveTextContent("Votre saisie est conservée.");
+    expect([...editor()!.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input,textarea")].map(el => el.value))
+      .toEqual([" Tarte du marché ", "Bol du jour ", " Entrées", ""]);
+    expect(button("Enregistrer les corrections")).toBeUndefined();
+    await click("Vérifier les corrections");
+    expect(writes).toBe(1);
+    await click("Enregistrer les corrections");
+    expect(editor()).toHaveTextContent("Corrections enregistrées.");
+    expect(writes).toBe(2);
+  });
+
+  it.each([
+    [503, { ...notAttempted, extra: true }], [500, notAttempted], [422, notAttempted],
+    [503, { ...notAttempted, code: "menu_draft_not_attempted" }], [503, { error: "Indisponible" }],
+  ] as const)("keeps ambiguous PUT %i %j pending even if a GET reports non-attempt or the original revision", async (status, detail) => {
+    let written = false;
+    let interrupted = false;
+    const reads = await mount((req, url) => {
+      if (url === firstPage) return Response.json(list());
+      if (req.method === "PUT") {
+        written = true;
+        return Response.json(detail, { status });
+      }
+      if (written && !interrupted) {
+        interrupted = true;
+        return Response.json(notAttempted, { status: 503 });
+      }
+      return Response.json(old);
+    });
+    await openEdit();
+    await reviewEdit();
+    await click("Enregistrer les corrections");
+    expect(button("Relire les corrections")).toBeEnabled();
+    await click("Relire les corrections");
+    expect(button("Relire les corrections")).toBeEnabled();
+    expect(editor()?.querySelector("input,textarea")).toBeNull();
+    expect(reads().map(([method]) => method)).toEqual(["GET", "GET", "PUT", "GET", "GET"]);
+  });
+
+  it.each([newer, rev])("discards a non-attempted correction if the reread finds another version of the draft (%s)", async revision => {
+    let written = false;
+    const reads = await mount((req, url) => {
+      if (url === firstPage) return Response.json(list());
+      if (req.method === "PUT") {
+        written = true;
+        return Response.json(notAttempted, { status: 503 });
+      }
+      return Response.json(written ? { ...updated, revision } : old);
+    });
+    await openEdit();
+    await reviewEdit();
+    await click("Enregistrer les corrections");
+    expect(editor()).toHaveTextContent("Le brouillon a changé.");
+    expect(editor()?.querySelector("input,textarea")).toBeNull();
+    expect(button("Relire le brouillon")).toBeEnabled();
+    expect(reads().map(([method]) => method)).toEqual(["GET", "GET", "PUT", "GET"]);
+  });
+
   it("does not offer the editor if the API capability is absent", async () => {
     const reads = await mount(() => Response.json(list()), { capable: false });
     await click("Gérer la disponibilité du menu");

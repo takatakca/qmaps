@@ -2,6 +2,9 @@ import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
+import { ownedListingManageUrl, ownedListingReviewManagementUrl, ownedMerchantUrl } from "@/lib/ownedRoutes";
+import OwnedWorkspace from "@/pages/OwnedWorkspace";
 import OwnedReviews from "@/components/account/OwnedReviews";
 
 const place = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
@@ -261,5 +264,309 @@ describe("owner review pages in the native account", () => {
     expect(host).not.toHaveTextContent("Session modifiée");
     expect(button("Avis plus récents")).toBeUndefined();
     expect(request.mock.calls.map(([url]) => url)).toEqual([initial, olderPage, save, exact, current]);
+  });
+});
+
+describe("réponse à la version consultée", () => {
+  const list = scoped("owner-reviews");
+  const write = scoped(`reviews/${oldest.id}/reply`);
+  const exact = scoped("owner-reviews", { review: oldest.id });
+  const initial = { ...oldest, reviewVersion: "a".repeat(64) };
+  const updated = { ...oldest, rating: 2, body: "Expérience corrigée", reviewVersion: "b".repeat(64) };
+  const conflict = "L’avis ou la réponse a changé depuis la lecture";
+  const fields = () => host.querySelectorAll<HTMLTextAreaElement>('textarea[name="reply"]');
+  const type = (value: string, index = 0) => act(async () => {
+    fields()[index].value = value;
+    fields()[index].dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const submit = () => act(async () => button("Publier la réponse")!.click());
+
+  async function open(answer: (url: string) => Response) {
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === list) return page([initial, { ...latest[0], reviewVersion: "c".repeat(64) }]);
+      return answer(url);
+    });
+    vi.stubGlobal("fetch", request);
+    await mount(true, true);
+    await shown(initial.body);
+    await type("Brouillon voisin", 1);
+    await type(reply);
+    return {
+      routes: () => request.mock.calls.map(([url, req]) => [url, req.method]),
+      writes: () => request.mock.calls.filter(([, req]) => req.method === "PUT")
+        .map(([, req]) => JSON.parse(String(req.body))),
+    };
+  }
+
+  it.each([true, false])("refuse une page partiellement versionnée (version en tête %s)", async first => {
+    const mixed = [initial, latest[0]];
+    vi.stubGlobal("fetch", vi.fn(async () => page(first ? mixed : mixed.reverse())));
+    await mount(true, true);
+    await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de charger les avis."));
+    expect(fields()).toHaveLength(0);
+  });
+
+  it.each([null, "a".repeat(63), "A".repeat(64), "a".repeat(64) + "\n"])(
+    "refuse une version invalide sans proposer une écriture historique (%j)", async reviewVersion => {
+      const request = vi.fn(async () => page([{ ...oldest, reviewVersion }]));
+      vi.stubGlobal("fetch", request);
+      await mount(true, true);
+      await vi.waitFor(() => expect(cache.isFetching()).toBe(0));
+      await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de charger les avis."));
+      expect(fields()).toHaveLength(0);
+      expect(request).toHaveBeenCalledTimes(1);
+    });
+
+  it.each([null, "Réponse de l’autre fenêtre", reply])(
+    "relit le conflit, même si une autre fenêtre publie le même texte (%j)", async owner_reply => {
+      const { routes, writes } = await open(url => url === exact ? page([{ ...updated, owner_reply }])
+        : Response.json({ error: conflict }, { status: 409 }));
+      await submit();
+      expect(routes()).toEqual([[list, "GET"], [write, "PUT"], [exact, "GET"]]);
+      expect(writes()).toEqual([{ reply: { body: reply, reviewVersion: initial.reviewVersion } }]);
+      await shown(updated.body);
+      expect(host).toHaveTextContent("Client de recette · 2/5");
+      expect(host).toHaveTextContent(conflict);
+      expect(host).not.toHaveTextContent("Réponse publiée");
+      expect(fields()[0]).toHaveValue(owner_reply ?? "");
+      expect(fields()[1]).toHaveValue("Brouillon voisin");
+      expect(button("Vérifier ma connexion")).toBeUndefined();
+      await type("Nouvelle réponse");
+      await submit();
+      expect(writes()[1]).toEqual({ reply: { body: "Nouvelle réponse", reviewVersion: updated.reviewVersion } });
+    });
+
+  it("conserve la saisie si seule la fiche a changé et laisse le commerçant confirmer", async () => {
+    const message = "Publication interrompue par une modification simultanée";
+    const { routes, writes } = await open(url => url === exact ? page([initial])
+      : Response.json({ error: message }, { status: 409 }));
+    await submit();
+    expect(routes()).toEqual([[list, "GET"], [write, "PUT"], [exact, "GET"]]);
+    expect(fields()[0]).toHaveValue(reply);
+    expect(fields()[1]).toHaveValue("Brouillon voisin");
+    expect(host).toHaveTextContent(message);
+    expect(host).not.toHaveTextContent(conflict);
+    expect(host).not.toHaveTextContent("Réponse publiée");
+    expect(button("Publier la réponse")).toBeEnabled();
+    expect(writes()).toHaveLength(1);
+  });
+
+  it("refuse de basculer sur un reçu sans version en cas de conflit et reprend en lecture seule", async () => {
+    let reads = 0;
+    const { routes, writes } = await open(url => url === exact
+      ? page([++reads === 1 ? oldest : { ...updated, owner_reply: reply }])
+      : Response.json({ error: conflict }, { status: 409 }));
+    await submit();
+    expect(button("Publier la réponse")).toBeDisabled();
+    expect(button("Réessayer la lecture des avis")).toBeEnabled();
+    await act(async () => button("Réessayer la lecture des avis")!.click());
+    await shown(updated.body);
+    expect(host).toHaveTextContent(conflict);
+    expect(host).not.toHaveTextContent("Réponse publiée");
+    expect(writes()).toHaveLength(1);
+    expect(routes()).toEqual([[list, "GET"], [write, "PUT"], [exact, "GET"], [exact, "GET"]]);
+  });
+
+  it.each([null, reply])("relit une réponse perdue et écarte la saisie de l’ancienne version (%j)", async owner_reply => {
+    const { writes } = await open(url => url === exact ? page([{ ...updated, owner_reply }])
+      : Response.json({ error: "Indisponible" }, { status: 503 }));
+    await submit();
+    await shown(updated.body);
+    expect(host).toHaveTextContent(owner_reply ? "Réponse publiée" : "La modification de l’avis n’a pas été confirmée.");
+    expect(fields()[0]).toHaveValue(owner_reply ?? "");
+    expect(fields()[1]).toHaveValue("Brouillon voisin");
+    expect(writes()).toEqual([{ reply: { body: reply, reviewVersion: initial.reviewVersion } }]);
+  });
+
+  it("écarte le brouillon à la relecture automatique d’un avis modifié", async () => {
+    const { writes } = await open(() => new Response(null, { status: 400 }));
+    const key = cache.getQueryCache().getAll()[0].queryKey;
+    await act(async () => { cache.setQueryData(key, { items: [updated, { ...latest[0], reviewVersion: "c".repeat(64) }], nextAfter: null }); });
+    await shown(updated.body);
+    expect(fields()[0]).toHaveValue("");
+    expect(fields()[1]).toHaveValue("Brouillon voisin");
+    expect(writes()).toHaveLength(0);
+  });
+
+  it("ne renvoie jamais la réponse sans version si une ancienne API refuse le format", async () => {
+    const { routes, writes } = await open(() => Response.json({ error: "Réponse invalide" }, { status: 400 }));
+    await submit();
+    expect(host).toHaveTextContent("Réponse invalide");
+    expect(fields()[0]).toHaveValue(reply);
+    expect(routes()).toEqual([[list, "GET"], [write, "PUT"]]);
+    expect(writes()).toEqual([{ reply: { body: reply, reviewVersion: initial.reviewVersion } }]);
+  });
+});
+
+describe("gestion des avis dans Mon espace", () => {
+  const session = "/api/v1/browser/me";
+  const catalogue = session + "/places?account=" + viewer;
+  const save = scoped(`reviews/${oldest.id}/reply`);
+  const exact = scoped("owner-reviews", { review: oldest.id });
+  const editor = () => host.querySelector<HTMLTextAreaElement>('textarea[name="reply"]');
+
+  async function open(path: string, respond: (url: string, method: string) => Response | Promise<Response> | undefined, paged = true) {
+    const listing = { id: place, name: "Café du parc", description: null,
+      ...(paged ? { owner_review_paging_available: true } : {}) };
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      const answer = respond(url, options.method ?? "GET");
+      if (answer) return answer;
+      if (url === session) return Response.json({ id: viewer, handle: "titulaire", roles: ["user"] });
+      if (url === catalogue) return Response.json([listing]);
+      if (url === session + "/publication-terms?account=" + viewer) return Response.json({ version: "qa", accepted: true });
+      if (url === scoped("owner-reviews")) return page([oldest, latest[0]]);
+      if (url === scoped("reviews")) return Response.json([oldest, latest[0]]);
+      if (url === scoped("profile") || url === "/api/v1/browser/places/" + place) return Response.json(listing);
+      return Response.json([]);
+    });
+    vi.stubGlobal("fetch", request);
+    await act(async () => root.render(<QueryClientProvider client={cache}>
+      <MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <OwnedWorkspace />
+      </MemoryRouter>
+    </QueryClientProvider>));
+    if (path === ownedMerchantUrl) {
+      await vi.waitFor(() => expect(button(listing.name)).toBeEnabled());
+      await act(async () => button(listing.name)!.click());
+    }
+    await shown(oldest.body);
+    await vi.waitFor(() => expect(button("Publier la réponse")).toBeEnabled());
+    return request;
+  }
+
+  async function publish() {
+    const input = editor()!;
+    input.value = reply;
+    await act(async () => input.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  }
+
+  it("distingue les conditions de publication du refus de gestion sur une ancienne API", async () => {
+    const terms = "Acceptez les conditions de publication dans votre compte QMAPS.";
+    const request = await open(ownedListingReviewManagementUrl(place), (url, method) =>
+      url === save && method === "PUT" ? Response.json({ error: terms }, { status: 403 }) : undefined, false);
+    await publish();
+    await shown(terms);
+    expect(editor()).toHaveValue(reply);
+    expect(button("Publier la réponse")).toBeEnabled();
+    expect(button("Vérifier ma connexion")).toBeUndefined();
+    expect(request.mock.calls.some(([url]) => url.includes("/owner-reviews"))).toBe(false);
+    expect(request.mock.calls.filter(([, req]) => req.method === "PUT")).toHaveLength(1);
+  });
+
+  it("retire seulement l’avis introuvable et conserve les autres réponses possibles", async () => {
+    const request = await open(ownedListingReviewManagementUrl(place), (url, method) =>
+      url === save && method === "PUT" ? Response.json({ error: "Avis introuvable" }, { status: 404 }) : undefined);
+    await publish();
+    await vi.waitFor(() => expect(host).not.toHaveTextContent(oldest.body));
+    expect(host).toHaveTextContent(latest[0].body);
+    expect(button("Publier la réponse")).toBeEnabled();
+    expect(button("Vérifier ma connexion")).toBeUndefined();
+    expect(request.mock.calls.filter(([, req]) => req.method === "PUT")).toHaveLength(1);
+  });
+
+  describe.each([ownedListingManageUrl(place), ownedMerchantUrl])("gestion complète %s", path => {
+    const removed = path === ownedMerchantUrl ? "Cette fiche ne fait plus partie des commerces que vous pouvez gérer."
+      : "Cette fiche ne fait pas partie des commerces que vous pouvez gérer.";
+
+    function pendingCatalogue() {
+      let finish!: (result: Response) => void;
+      const pending = new Promise<Response>(resolve => { finish = resolve; });
+      return { pending, complete: (result: Response) => act(async () => finish(result)) };
+    }
+
+    it.each(["page suivante", "PUT", "GET", "après publication"])("ferme tous les éditeurs après un refus de gestion (%s)", async step => {
+      let transferred = false;
+      const check = pendingCatalogue();
+      const request = await open(path, (url, method) => {
+        if (url === catalogue && transferred) return check.pending;
+        if (url === save && method === "PUT") {
+          transferred = true;
+          if (step === "après publication") return new Response(null, { status: 204 });
+          return step === "PUT" ? Response.json({ error: "Accès refusé" }, { status: 403 })
+            : Response.json({ error: "Indisponible" }, { status: 503 });
+        }
+        if (url === scoped("owner-reviews") && step === "page suivante") return page([oldest], cursor);
+        if (url === exact || (url === scoped("owner-reviews") && transferred) || url === scoped("owner-reviews", { after: cursor })) {
+          transferred = true;
+          return Response.json({ error: "Avis introuvables" }, { status: 404 });
+        }
+      });
+      await shown("Modifier ma fiche");
+      const start = request.mock.calls.length;
+      if (step === "page suivante") await act(async () => button("Avis plus anciens")!.click());
+      else await publish();
+      await vi.waitFor(() => expect(request.mock.calls.slice(start).some(([url]) => url === catalogue)).toBe(true));
+      expect(editor()).toBeNull();
+      await check.complete(Response.json([]));
+      await vi.waitFor(() => expect(host).toHaveTextContent(removed));
+      expect(host).not.toHaveTextContent("Modifier ma fiche");
+      expect(host).not.toHaveTextContent(oldest.body);
+      expect(editor()).toBeNull();
+      expect(request.mock.calls.slice(start).filter(([url]) => url === catalogue)).toHaveLength(1);
+      expect(request.mock.calls.filter(([, req]) => req.method === "PUT")).toHaveLength(step === "page suivante" ? 0 : 1);
+      expect(request.mock.calls.filter(([url]) => url === exact)).toHaveLength(step === "GET" ? 1 : 0);
+    });
+
+    it.each(["conservée", "indisponible"])("laisse le profil ouvert si le retrait est incertain, gestion %s", async state => {
+      const check = pendingCatalogue();
+      let checked = false;
+      const request = await open(path, (url, method) => {
+        if (url === save && method === "PUT") {
+          checked = true;
+          return Response.json({ error: "Accès refusé" }, { status: 403 });
+        }
+        if (url === catalogue && checked) return check.pending;
+      });
+      const start = request.mock.calls.length;
+      await publish();
+      await vi.waitFor(() => expect(request.mock.calls.slice(start).filter(([url]) => url === catalogue)).toHaveLength(1));
+      await check.complete(state === "indisponible" ? new Response(null, { status: 503 })
+        : Response.json([{ id: place, name: "Café du parc", description: null, owner_review_paging_available: true }]));
+      await vi.waitFor(() => expect(cache.isFetching()).toBe(0));
+      expect(editor()).toBeNull();
+      expect(host).toHaveTextContent("Modifier ma fiche");
+      expect(button("Vérifier ma connexion")).toBeEnabled();
+      expect(request.mock.calls.filter(([, req]) => req.method === "PUT")).toHaveLength(1);
+    });
+
+    it.each([[403, "Conditions de publication requises"], [404, "Avis introuvable"], [409, "Session modifiée"], [401, "Connexion requise"]] as const)(
+      "ne déduit pas un transfert de %s %s", async (status, error) => {
+        const request = await open(path, url => url === save ? Response.json({ error }, { status }) : undefined);
+        const start = request.mock.calls.length;
+        await publish();
+        expect(request.mock.calls.slice(start).some(([url]) => url === catalogue)).toBe(false);
+        expect(host).toHaveTextContent("Modifier ma fiche");
+      });
+  });
+
+  describe("gestion des avis seule", () => {
+    const path = ownedListingReviewManagementUrl(place);
+    it.each(["PUT", "GET"])("revérifie la gestion après transfert pendant le %s sans répéter la réponse", async failure => {
+      let transferred = false;
+      const request = await open(path, (url, method) => {
+        if (url === save && method === "PUT") {
+          transferred = true;
+          return failure === "PUT" ? Response.json({ error: "Accès refusé" }, { status: 403 })
+            : Response.json({ error: "Indisponible" }, { status: 503 });
+        }
+        if (url === exact && method === "GET") return Response.json({ error: "Avis introuvables" }, { status: 404 });
+        if (url === catalogue && transferred) return Response.json([]);
+      });
+      await publish();
+      expect(editor()).toBeNull();
+      expect(host).not.toHaveTextContent(oldest.body);
+      expect(host).not.toHaveTextContent("Réponse publiée");
+      expect(button("Réessayer la lecture des avis")).toBeUndefined();
+      expect(button("Vérifier ma connexion")).toBeEnabled();
+      const previousReads = request.mock.calls.length;
+      await act(async () => button("Vérifier ma connexion")!.click());
+      await shown("Cette fiche ne fait pas partie des commerces que vous pouvez gérer.");
+      expect(request.mock.calls.slice(previousReads).filter(([url]) => url === session || url === catalogue)
+        .map(([url, req]) => [url, req.method])).toEqual([[session, "GET"], [catalogue, "GET"]]);
+      expect(request.mock.calls.filter(([, req]) => req.method === "PUT")).toHaveLength(1);
+      expect(request.mock.calls.filter(([url]) => url === exact)).toHaveLength(failure === "GET" ? 1 : 0);
+      expect(request.mock.calls.some(([url]) => url === scoped("reviews"))).toBe(false);
+      expect(editor()).toBeNull();
+    });
   });
 });

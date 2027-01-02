@@ -1,3 +1,173 @@
+2027-01-02 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | conserver la relecture du statut après confirmation d’un refus ou d’un retrait de revendication | six échecs reproduits puis 304 tests réussis, confirmer les deux décisions dans Chromium et la CI sous gel VPS2
+
+2027-01-02 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | reprendre le suivi privé depuis la fiche et hors annuaire après un 429, une lecture incomplète ou un reçu retrouvé | quatorze échecs reproduits puis 258 tests ciblés réussis, vérifier Chromium, l’assemblage et la CI sous gel VPS2
+
+2027-01-02 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | garder la référence du dépôt après interruption de la reprise et retrouver le suivi après un 404 temporaire | six échecs reproduits puis 630 tests sur la branche et 744 sur l’assemblage, confirmer la CI sous gel VPS2
+
+2027-01-02 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | écarter la confirmation périmée et le double retrait nº 35 au retour sur l’onglet | six échecs reproduits puis 661 tests ciblés réussis, vérifier les deux onglets dans Chromium et la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | conserver la saisie après annulation SQL du premier dépôt et relire le reçu après un 400 ou 503 de reprise | trois échecs reproduits puis 375 tests réussis, confirmer la CI et la reprise avec #530 sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | relire l’historique nº 35 après une annulation SQL confirmée du retrait et permettre une nouvelle confirmation manuelle | deux échecs reproduits et 91 tests réussis, confirmer la CI et la reprise avec nº 530 sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | conserver la saisie après un premier dépôt arrêté et vérifier le reçu en cas de reprise incertaine | deux échecs reproduits puis 344 tests réussis, confirmer la CI et la recette avec #530 sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | suspendre le dépôt d’un avis après attribution et permettre le retrait de l’avis précédent | 119 tests ciblés et quatre parcours Chromium vérifiés, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | retirer la mention de couverture des photos de visiteurs et relire la galerie après refus | trois défauts reproduits puis corrigés, transfert et nouvelle sélection validés en recette Chromium, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | conserver les champs et redemander confirmation après une interruption avant écriture | 374 tests ciblés et reprise manuelle après transfert validés en recette, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | préserver le réglage de liste après refus explicite avant écriture | quatre échecs reproduits, 368 tests ciblés et trois comptes Chromium vérifiés, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | revérifier la gestion de la file après une décision interrompue | 5 échecs reproduits puis 367 tests ciblés et parcours Chromium réussis, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | distinguer un refus de première publication d’une reprise incertaine et revérifier la gestion | cinq échecs reproduits puis 377 tests ciblés réussis, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | reprendre la modification et le retrait d’une actualité si l’écriture n’a pas commencé et revérifier les droits après un transfert | 12 échecs reproduits puis 271 tests ciblés réussis, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | préserver la saisie du bouton d’action si le PUT n’a pas commencé et revérifier les droits après une panne du catalogue | trois échecs reproduits puis 230 tests ciblés réussis, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | reprendre les corrections du brouillon après refus explicite et revérifier la gestion si le menu disparaît | 14 échecs reproduits puis 192 tests ciblés réussis, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | conserver les champs du brouillon de menu quand le serveur confirme que la création n’a pas commencé | quatre échecs corrigés, 38 tests ciblés et deux reprises Chromium vérifiés sans doublon, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | écarter la lecture du compte précédent au retour sur les recommandations pendant une vérification | deux échecs reproduits puis 152 tests ciblés réussis, reprise sous Chromium avec deux comptes, vérifier la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | permettre une nouvelle confirmation manuelle du retrait après une écriture non tentée | 128 tests ciblés réussis, aucune répétition automatique, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | revérifier la gestion depuis la fiche après une interruption du catalogue | 135 tests ciblés réussis, brouillon préservé si la gestion reste valide et fiche fermée après transfert, contrôler la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | préserver la saisie dans les six autres rubriques si l’écriture n’a pas commencé | six échecs reproduits puis 147 tests ciblés réussis, contrôler la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | garder le reçu de dépôt accessible au retour dans la console | 43 tests ciblés réussis, relecture conservée sans nouvelle création et sans faux état vide, vérifier la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | distinguer le reçu du retrait nº 35 de la disponibilité des autres consultations | huit échecs corrigés, 139 tests et deux comptes Chromium par interface réussis sans nouvel envoi, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | éviter un historique vide après deux changements de ville pendant la lecture nº 35 | deux échecs corrigés, 124 tests et deux comptes Chromium vérifiés, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | relire le compte au retour du réseau et les consultations nº 35 apparues pendant le chargement | dix échecs corrigés, 196 tests ciblés et deux comptes Chromium vérifiés, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | préserver le refus du réglage et relire les droits après une panne du catalogue | quatre échecs corrigés, 306 tests ciblés et reprise Chromium 403 puis 503 sans renvoi du PUT, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | vérifier la gestion après changement de la liste d’attente même si le réglage est déjà appliqué | neuf échecs corrigés et cinq transferts vérifiés dans Chromium sans répéter le PUT, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | actualiser la page courante des revendications avec les droits et noms du dernier catalogue | cinq échecs corrigés et 23 demandes vérifiées sur deux pages dans Chromium, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | éviter l’envoi différé du retrait de recommandation nº 35 à la reconnexion | quatre échecs corrigés et deux comptes isolés vérifiés après reconnexion, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | actualiser la fiche si le commerce change de ville pendant la lecture de l’historique nº 35 | six échecs reproduits, 59 tests passés, deux retraits et un déménagement en cours de lecture vérifiés dans Chromium, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | revérifier la gestion sur les sections histoire, catégories, commodités et attributs après transfert | profil ouvert reproduit, 12 scénarios Chromium et les neuf sections de gestion vérifiés en recette, confirmer la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | retirer de l’historique les fiches masquées dans une autre fenêtre ou attribuées à un éditeur bloqué pendant la lecture | 6 échecs reproduits puis Chromium à deux comptes et 3 687 tests intégrés réussis, vérifier la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | revérifier la gestion après un transfert pendant la confirmation du statut ou du bouton de vitrine | 10 échecs reproduits puis 28 tests ciblés et quatre scénarios Chromium réussis, vérifier la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | vérifier le refus du catalogue après un changement de session pendant la modification des heures spéciales | course reproduite avec notification retardée puis 3 cas et 108 tests réussis, confirmer la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | fermer les éditeurs après transfert pendant une réponse et préserver le brouillon en cas de modification de la seule fiche | 13 échecs reproduits et corrigés, 46 tests et trois scénarios Chromium réussis, vérifier la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | lier le brouillon du gestionnaire à la version consultée et relire le conflit sans réémission | 14 régressions reproduites et corrigées, vérifier les deux fenêtres en recette et la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | revérifier aussi la gestion des horaires spéciaux après transfert | profil resté ouvert reproduit dans Chromium et dix tests, 121 tests réussis, confirmer la recette intégrée et la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | distinguer approbation et gestion après transfert, revérifier les droits sur les horaires et préserver le statut HTTP des lectures publiques | 14 échecs reproduits puis corrigés, valider la recette intégrée et la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | garder visible le refus de création après changement de compte | volet replié reproduit dans Chromium et avec une réponse différée, 87 tests réussis, confirmer le parcours intégré et la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | conserver le message exact des créations avec reçu de la nº 528 | un échec sur 475 reproduit, aide détaillée limitée à la création historique, confirmer la recette et la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | lier la création historique au compte initial et revérifier la gestion après un 404 de l’adresse | neuf échecs reproduits puis 118 tests réussis, confirmer la CI et la recette intégrée sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | revérifier la gestion de la fiche après un refus sur les coordonnées pendant un transfert | sept échecs reproduits puis 138 tests réussis, confirmer la recette intégrée et la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | aligner le reçu exact et le statut avant toute nouvelle demande | 3 échecs reproduits puis 355 tests ciblés réussis, vérifier les reprises et la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | protéger le reçu de la demande hors annuaire au changement de session | 3 échecs reproduits puis 355 tests ciblés réussis, vérifier la reprise sans deuxième envoi et la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | conserver le retour à l’historique nº 35 après revendication sans transmettre de données de compte et partager le lien avec la nº 528 | trois échecs reproduits puis 424 tests ciblés réussis, confirmer la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | aligner le reçu de la console sur la nº 530 au retour sur l’onglet et au rétablissement du réseau | 5 échecs reproduits puis 462 tests ciblés réussis, confirmer la CI et la recette intégrée sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | retirer la confirmation d’attribution du reçu ouvert dès la décision de transfert, y compris si la lecture arrive en retard | 65 tests ciblés réussis, contrôler la console et les deux historiques nº 35 en recette isolée avant toute livraison autorisée
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | vérifier le compte avant de reprendre le suivi et les modifications des langues et commodités après refus | 613 tests ciblés et recette Chromium réussis, tests adaptés à React DOM après échec de typage Bun, confirmer la CI et les deux domaines après le gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | aligner le verrou npm de Classic sur les versions Bun du client et des onglets, rétablir la navigation des réclamations et les lectures après erreur | 3 558 tests intégrés verts avec les deux verrous, vérifier la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | revérifier la liste des commerces dès le premier profil 404 après transfert et retrouver l’éditeur après retour de l’API, 237 tests ciblés verts | confirmer les contrôles sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | relire le reçu nº 35 après deux interruptions sans retenir le cache ni rejouer le retrait, 36 tests de recommandations réussis avec les verrous Bun et npm | suivre la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | masquer la fiche retirée pendant la vérification de revendication et reprendre la lecture des préférences et du reçu nº 35 sans rejouer le retrait, 319 tests de revendication et 32 de recommandations verts | suivre les contrôles et maintenir le gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | relire le motif après retour à l’ancienne API et suspendre les recommandations périmées, 344 tests ciblés réussis | suivre la CI et maintenir le gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | aligner les confirmations de revendication sur les deux formats de l’API et réinitialiser le motif, 13 échecs reproduits puis 106 tests ciblés réussis | vérifier la CI et maintenir le gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | écarter l’historique et le reçu de retrait de l’ancien compte au retour sur l’onglet ou à la reconnexion, 4 échecs reproduits puis 42 tests ciblés réussis | suivre la CI et maintenir le gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | lier la confirmation à la version présentée, 8 régressions corrigées, 3 473 tests et Chromium réussis | livrer la console compatible avant la nouvelle API après levée du gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | réinitialiser la confirmation d’un transfert modifié et préserver les noms ou retraits confirmés au fil des pages, 7 échecs reproduits et 654 tests ciblés réussis | attendre la levée du gel VPS2, puis vérifier les deux domaines
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | reprendre le suivi hors annuaire après décision ou envoi refusé et réinitialiser la confirmation si la demande change | 355 tests ciblés et typage réussis, suivre la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | suivre une demande en attente pendant le masquage et reprendre la lecture à la réouverture | 290 tests ciblés, typage et compilation réussis, suivre la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | distinguer une ancienne approbation de la visibilité actuelle, y compris après une nouvelle lecture | 285 tests ciblés, typage et compilation réussis, suivre la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | lier la relecture après décision à la session et masquer le suivi en cas de changement de compte | tests ciblés, typage et compilation réussis, suivre la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | relire la fiche après décision, distinguer le reçu du nom mémorisé et retirer le bouton des vitrines hors annuaire | session modifiée prise en charge, 190 tests ciblés avec la nº 528, suivre la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | relire la visibilité de la fiche à l’entrée du suivi depuis le catalogue | 290 tests ciblés, typage et compilation réussis, suivre la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | conserver le masque du suivi privé quand le lien canonique de la fiche retirée répond 200 | 376 tests ciblés et deux liens mobiles vérifiés, suivre la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | actualiser les noms et masquer le lien de gestion des fiches retirées de l’annuaire pendant la pagination du suivi | 285 tests ciblés réussis, confirmer la CI et maintenir le brouillon sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | actualiser le texte, la note et la réponse à la relecture exacte d’un avis modifié pendant l’envoi | 217 tests ciblés réussis, vérifier la CI et conserver le brouillon sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | revérifier la gestion des avis après un transfert sans renvoyer la réponse | 262 tests ciblés et Chromium validés en recette, suivre la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | retirer de la file une demande décidée sur un autre appareil après relecture du reçu exact | 158 tests et deux sessions administrateur vérifiés en recette, suivre la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | écarter les revendications déjà traitées d’une file périmée et masquer les recommandations pendant les vérifications hors ligne, cinq régressions corrigées | confirmer la CI et conserver le brouillon sous gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | revérifier la gestion après un profil refusé pendant un transfert, 308 tests ciblés et quatre parcours Chromium réussis en recette | confirmer la CI et conserver le brouillon sous gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | reprendre le test de la nº 530 après deux échecs reproduits sur la relecture du reçu en console, 195 tests ciblés réussis | vérifier les contrôles GitHub et maintenir le brouillon sous gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | vérifier les liens de gestion des pages précédentes après transfert, 195 tests ciblés et Chromium isolé réussis | confirmer les contrôles GitHub et attendre la levée du gel VPS2 avant livraison et vérification en ligne
+
+2026-12-30 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | retirer l’avis de création quand le transfert correspondant est traité | 84 tests ciblés réussis, vérifier la recette Chromium et la CI sous gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | conserver un seul réglage de file d’attente pendant les relectures du profil | 143 tests ciblés réussis, confirmer le panneau unique dans Chromium et vérifier la CI sous gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | reprendre la première lecture du profil après un refus de session et actualiser l’en-tête de gestion | 284 tests ciblés réussis, vérifier les parcours intégrés et la CI sous gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | distinguer la gestion actuelle du résultat passé dans l’historique des revendications | recette HTTP et 269 tests ciblés réussis, confirmer la CI et maintenir le gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | vérifier les reçus de transfert, écarter les demandes déjà jugées et distinguer la suivante sur la même fiche | 511 tests ciblés réussis, confirmer la CI et les parcours intégrés sous gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | préserver les retraits après navigation et refuser les reçus de consultation ambigus | 504 tests ciblés réussis, confirmer Chromium et la CI sous gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | actualiser le suivi après récupération du reçu de revendication pendant la navigation | 281 tests ciblés et Chromium réussis en recette, confirmer la CI sous gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | masquer les demandes après un refus de lecture de la file et typer chaque réglage de la fiche | vérifier la CI et maintenir le brouillon sous gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | actualiser la demande après navigation et bloquer un nouveau retrait après décision concurrente | vérifier la CI et maintenir le brouillon sous gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | protéger la sélection de catégories après changement de compte et conserver les autres choix en cas de désactivation | vérifier la CI et maintenir le brouillon sous gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-web-history-management-checks → PR #531 | brouillon | retrait nº 35 depuis l’historique autonome, confirmation par relecture sans réécriture et annulation au changement de compte | vérifier la CI puis les deux domaines après levée du gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-web-history-management-checks | PR #531 | préserver le reçu de retrait, distinguer la nouvelle demande et bloquer un second retrait sur un statut périmé, 327 tests et Chromium réussis en recette | vérifier la CI puis les deux domaines après la levée du gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-web-history-management-checks | recette isolée réussie après #524 | masquer l’historique hors ligne, vérifier les catégories et encadrer les lectures par les versions Web et API | contrôler la CI, attendre la levée du gel VPS2 et vérifier les deux domaines
+
 2026-12-20 | Codex | PR #500 | diagnostic réaligné sur #526 | préserver le journal des favoris et les critères de comparaison des SHA et du 401 JSON | vérifier la publication par la voie Coolify existante avant fusion
 
 2026-12-20 | Codex | codex/qmaps-recover-stalled-bookmark-requests | défauts reproduits, 333 tests ciblés et Chromium autonome et Classic verts | reprendre les favoris après un contrôle, une écriture ou une relecture suspendus | confirmer la CI puis les versions Web et API servies

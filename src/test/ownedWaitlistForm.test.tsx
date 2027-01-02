@@ -148,6 +148,8 @@ describe("QMAPS browser waitlist request confirmation", () => {
 
   it.each([
     ["incomplete receipt", () => Response.json({ status: "pending" }, { status: 201 })],
+    ["cancellation code", () => Response.json({ error: "Indisponible", code: "waitlist_cancellation_not_attempted" }, { status: 503 })],
+    ["invalid signup status", () => Response.json({ error: "Indisponible", code: "waitlist_signup_not_attempted" }, { status: 500 })],
     ["unavailable receipt", () => Response.json({ error: "Service indisponible" }, { status: 503 })],
     ["lost response", () => Promise.reject(new TypeError("Recette réseau"))],
   ])("retains the draft and prevents accidental resend after %s", async (_condition, unknownOutcome) => {
@@ -170,6 +172,48 @@ describe("QMAPS browser waitlist request confirmation", () => {
     await act(async () => { submit(); });
     await vi.waitFor(() => expect(host).toHaveTextContent("Demande reçue pour 2 personnes."));
     expect(post).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the draft for a manual retry only on a confirmed signup interruption", async () => {
+    let ready = false;
+    const current = vi.fn(() => Response.json({ request: null }));
+    const { post } = await mount(() => ready ? receipt() : Response.json({
+      error: "Indisponible", code: "waitlist_signup_not_attempted",
+    }, { status: 503 }), true, undefined, undefined, undefined, current);
+    await vi.waitFor(() => expect(button()).toBeEnabled());
+    const reads = current.mock.calls.length;
+    const submit = fill("Accueil recette", 2);
+    await act(async () => { submit(); });
+    await vi.waitFor(() => expect(host).toHaveTextContent("La demande n’a pas été envoyée. Vous pouvez réessayer."));
+    expect(button()).toBeEnabled();
+    expect(host.querySelector('input[name="name"]')).toHaveValue("Accueil recette");
+    expect(current).toHaveBeenCalledTimes(reads);
+    expect(post).toHaveBeenCalledTimes(1);
+    ready = true;
+    await act(async () => { submit(); });
+    await vi.waitFor(() => expect(host).toHaveTextContent("Demande reçue pour 2 personnes."));
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+
+  it("requires fresh confirmation after a confirmed cancellation interruption", async () => {
+    let ready = false;
+    const { post, patch, fetch } = await mount(receipt, true, undefined, undefined, {
+      available: true, change: () => ready ? Response.json({ id: receiptId, status: "cancelled" }) :
+        Response.json({ error: "Indisponible", code: "waitlist_cancellation_not_attempted" }, { status: 503 }),
+    });
+    await joinWaitlist();
+    await act(async () => startCancel()!.click());
+    await act(async () => confirmCancel()!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("L’annulation n’a pas été envoyée. Vous pouvez réessayer."));
+    expect(confirmCancel()).toBeUndefined();
+    expect(startCancel()).toBeEnabled();
+    ready = true;
+    await act(async () => startCancel()!.click());
+    expect(patch).toHaveBeenCalledTimes(1);
+    await act(async () => confirmCancel()!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Dernier état confirmé : annulée."));
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls.filter(([url]) => url === exactStatusPath).map(([, init]) => init.method)).toEqual(["PATCH", "PATCH"]);
   });
 
   it("recovers the active request after a lost signup receipt without resending the form", async () => {
@@ -328,6 +372,8 @@ describe("QMAPS browser waitlist request confirmation", () => {
 
   it.each([
     ["lost response", () => Promise.reject(new TypeError("Réseau perdu"))],
+    ["signup code", () => Response.json({ error: "Indisponible", code: "waitlist_signup_not_attempted" }, { status: 503 })],
+    ["invalid cancellation status", () => Response.json({ error: "Indisponible", code: "waitlist_cancellation_not_attempted" }, { status: 500 })],
     ["wrong receipt", () => Response.json({ id: place, status: "cancelled" })],
   ])("keeps cancellation read-only after %s and confirms only the exact current state", async (_kind, change) => {
     let status = "pending";

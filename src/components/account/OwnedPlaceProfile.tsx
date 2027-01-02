@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
-import { ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApiWithDeadline, QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
 import OwnedBilling from "@/components/account/OwnedBilling";
 
 export type OwnedProfile = { id: string; name: string; description: string | null };
@@ -31,7 +31,7 @@ function verifiedProfile(value: unknown, place: string): OwnedProfile | null {
 }
 
 function ProfileEditor({ profile, viewer, refreshing, failedRefresh, sessionRejected, reload, save, confirm }: {
-  profile: OwnedProfile;
+  profile: OwnedProfile | undefined;
   viewer: string;
   refreshing: boolean;
   failedRefresh: boolean;
@@ -51,12 +51,20 @@ function ProfileEditor({ profile, viewer, refreshing, failedRefresh, sessionReje
   useEffect(() => () => running.current?.abort(), []);
   // The mutation receipt and clearing the draft must paint together, even
   // if the query observer has not yet delivered the updated profile prop.
-  const shown = savedReceipt?.prior === profile ? savedReceipt.verified : profile;
   useEffect(() => {
     if (savedReceipt && savedReceipt.prior !== profile) {
       setSavedReceipt(current => current === savedReceipt ? null : current);
     }
   }, [profile, savedReceipt]);
+
+  if (accountChanged) return <p role="alert">Le compte a changé. Ouvrez de nouveau la gestion de cette fiche.</p>;
+  if (sessionRejected) return <section className="space-y-2" aria-label="Modifier ma fiche">
+    <p role="alert">Vérifiez votre connexion avant de relire la fiche.{draft && " Votre brouillon est conservé."}</p>
+    {sessionNotice && <p role="alert">{sessionNotice}</p>}
+    <Button type="button" variant="outline" disabled={busy || refreshing} onClick={verifySession}>Vérifier ma connexion</Button>
+  </section>;
+  if (!profile) return null;
+  const shown = savedReceipt?.prior === profile ? savedReceipt.verified : profile;
   const current = fields(shown);
   const { name, description } = draft ?? current;
   // Only normalize intentional edits. Omit an inherited name the old form
@@ -101,7 +109,7 @@ function ProfileEditor({ profile, viewer, refreshing, failedRefresh, sessionReje
   async function saved(verified: OwnedProfile, signal: AbortSignal) {
     await confirm(verified, signal);
     if (signal.aborted) return;
-    setSavedReceipt({ prior: profile, verified });
+    if (profile) setSavedReceipt({ prior: profile, verified });
     setDraft(null);
     setStatus({ ok: true, text: "Fiche enregistrée." });
   }
@@ -129,7 +137,8 @@ function ProfileEditor({ profile, viewer, refreshing, failedRefresh, sessionReje
           await reconcile(intended, signal);
         }
       } catch (error) {
-        if (signal.aborted || profileSessionRejected(error)) return;
+        if (signal.aborted || profileSessionRejected(error)
+          || (error instanceof QmapsRequestError && error.status === 404)) return;
         if (revisionConflict(error)) await reload(signal);
         if (!signal.aborted) setStatus({ ok: false, text: error instanceof Error ? error.message : "Modifications non enregistrées." });
       }
@@ -148,7 +157,7 @@ function ProfileEditor({ profile, viewer, refreshing, failedRefresh, sessionReje
     void run(async signal => {
       setSessionNotice(null);
       try {
-        const current = await currentDirectoryAccount(signal);
+        const current = await withOwnedRequestDeadline(signal, currentDirectoryAccount);
         if (signal.aborted) return;
         if (current === null) {
           setSessionNotice("Reconnectez-vous au compte qui gère cette fiche, puis vérifiez votre connexion.");
@@ -171,12 +180,6 @@ function ProfileEditor({ profile, viewer, refreshing, failedRefresh, sessionReje
     });
   }
 
-  if (accountChanged) return <p role="alert">Le compte a changé. Ouvrez de nouveau la gestion de cette fiche.</p>;
-  if (sessionRejected) return <section className="space-y-2" aria-label="Modifier ma fiche">
-    <p role="alert">Vérifiez votre connexion avant de relire la fiche.{draft && " Votre brouillon est conservé."}</p>
-    {sessionNotice && <p role="alert">{sessionNotice}</p>}
-    <Button type="button" variant="outline" disabled={busy || refreshing} onClick={verifySession}>Vérifier ma connexion</Button>
-  </section>;
   return (
     <form className="space-y-3 rounded-xl border p-4" onSubmit={submit}>
       <h3 className="font-semibold">Modifier ma fiche</h3>
@@ -209,10 +212,12 @@ function ProfileEditor({ profile, viewer, refreshing, failedRefresh, sessionReje
   );
 }
 
-export default function OwnedPlaceProfile({ place, viewer, onSave, showSubscription = false }: {
+export default function OwnedPlaceProfile({ place, viewer, onSave, onProfileVerified, onProfileMissing, showSubscription = false }: {
   place: string;
   viewer: string;
   onSave?: (profile: OwnedProfile) => void;
+  onProfileVerified?: (profile: OwnedProfile) => void;
+  onProfileMissing?: () => Promise<boolean>;
   showSubscription?: boolean;
 }) {
   const cache = useQueryClient();
@@ -220,9 +225,26 @@ export default function OwnedPlaceProfile({ place, viewer, onSave, showSubscript
   const queryKey = ["qmaps-owned-place-profile", viewer, place] as const;
   const blockedRead = useRef<{ endpoint: string; error: QmapsRequestError } | null>(null);
   const [refusedWrite, setRefusedWrite] = useState<typeof blockedRead.current>(null);
+  const [missingFor, setMissingFor] = useState<string | null>(null);
+  const missing = missingFor === endpoint;
+
+  // A transfer can precede even the first profile read. Only the catalogue
+  // can distinguish a lost grant from an older API without the editor.
+  async function checkMissingProfile(error: unknown, signal: AbortSignal) {
+    if (signal.aborted || !(error instanceof QmapsRequestError) || error.status !== 404) return;
+    // Only an existing editor has a draft and an explicit retry action.
+    if (cache.getQueryData(queryKey)) setMissingFor(endpoint);
+    await onProfileMissing?.();
+  }
+
   async function readProfile(signal: AbortSignal) {
-    const profile = verifiedProfile(await ownedApiWithDeadline<unknown>(endpoint, signal), place);
+    const reply = await ownedApiWithDeadline<unknown>(endpoint, signal).catch(async error => {
+      await checkMissingProfile(error, signal);
+      throw error;
+    });
+    const profile = verifiedProfile(reply, place);
     if (!profile) throw new Error("Profil non confirmé.");
+    if (!signal.aborted) setMissingFor(current => current === endpoint ? null : current);
     return profile;
   }
   const result = useQuery({
@@ -233,28 +255,43 @@ export default function OwnedPlaceProfile({ place, viewer, onSave, showSubscript
       try {
         return await readProfile(signal);
       } catch (error) {
-        if (!signal.aborted && profileSessionRejected(error) && cache.getQueryData(queryKey)) {
+        if (!signal.aborted && profileSessionRejected(error)) {
           blockedRead.current = { endpoint, error };
         }
         throw error;
       }
     },
+    // Wait for the explicit catalogue check before reloading a missing profile.
+    refetchOnWindowFocus: !missing,
+    refetchOnReconnect: !missing,
+    networkMode: "always",
     retry: false,
     gcTime: 0,
   });
   const denied = result.error instanceof QmapsRequestError && [401, 403, 409].includes(result.error.status);
   const rejectedWrite = refusedWrite?.endpoint === endpoint ? refusedWrite : null;
   const sessionRejected = profileSessionRejected(result.error) || rejectedWrite !== null;
-  if (result.error instanceof QmapsRequestError && result.error.status === 404) return null;
+  // A cached card or a previous account's read cannot confirm this heading.
+  const verified = !sessionRejected && !missing && result.isSuccess && result.isFetchedAfterMount && !result.isFetching
+    ? result.data : undefined;
+  useEffect(() => {
+    if (verified) onProfileVerified?.(verified);
+  }, [verified, onProfileVerified]);
+
+  if (!result.data && result.error instanceof QmapsRequestError && result.error.status === 404) return null;
   if (result.isPending) return <p>Chargement de la fiche à modifier…</p>;
-  if (!result.data || (denied && !sessionRejected)) return <div className="space-y-2">
+  if (!sessionRejected && (!result.data || denied)) return <div className="space-y-2">
     <p role="alert">Impossible de charger le formulaire de modification.</p>
     {!denied && <Button type="button" variant="outline" disabled={result.isFetching}
       onClick={() => void result.refetch()}>Réessayer</Button>}
   </div>;
   return <>
     <ProfileEditor key={`${viewer}:${place}`} profile={result.data} viewer={viewer} refreshing={result.isFetching}
-    failedRefresh={result.isError} sessionRejected={sessionRejected} reload={async (signal, sessionVerified = false) => {
+    failedRefresh={result.isError || missing} sessionRejected={sessionRejected} reload={async (signal, sessionVerified = false) => {
+      if (missing && onProfileMissing) {
+        const stillManaged = await onProfileMissing();
+        if (!stillManaged || signal.aborted) return null;
+      }
       if (sessionVerified && rejectedWrite) {
         // Keep passive refetches blocked while the explicitly verified read runs.
         const fresh = await readProfile(signal);
@@ -280,6 +317,11 @@ export default function OwnedPlaceProfile({ place, viewer, onSave, showSubscript
           setRefusedWrite(refusal);
           void cache.cancelQueries({ queryKey, exact: true });
         }
+        if (!signal.aborted && error instanceof QmapsRequestError && error.status === 404) {
+          // A profile read started before the refusal cannot restore access.
+          await cache.cancelQueries({ queryKey, exact: true });
+          await checkMissingProfile(error, signal);
+        }
         if (changes.name === undefined && error instanceof QmapsRequestError &&
             error.status === 400 && error.message === "Champ invalide: name") {
           throw new Error("Cette version ne peut pas conserver le nom actuel. Votre brouillon est conservé.");
@@ -295,7 +337,7 @@ export default function OwnedPlaceProfile({ place, viewer, onSave, showSubscript
       cache.setQueryData(queryKey, updated);
       onSave?.(updated);
     }} />
-    {showSubscription && !sessionRejected && result.isSuccess &&
+    {showSubscription && !sessionRejected && !missing && result.isSuccess &&
       <OwnedBilling key={`billing:${viewer}:${place}`} viewer={viewer} place={place} />}
   </>;
 }

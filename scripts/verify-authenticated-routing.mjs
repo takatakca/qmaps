@@ -62,19 +62,18 @@ const hasAmenityRevision = value => hasAmenityGroups(value) || (
   hasAmenityGroups(value, [...amenityGroups, "legacyAmenities"]) &&
   (value.legacyAmenities === null || (Array.isArray(value.legacyAmenities) && value.legacyAmenities.every(isNullableText)))
 );
-function isInactiveCategoryAssignmentList(row) {
-  if (!Object.hasOwn(row, "inactive_assigned")) return true; // Older API revisions omit this list.
-  if (!Array.isArray(row.inactive_assigned)) return false;
+function hasConsistentCategoryAssignments(row) {
   const assigned = new Set(row.category_ids);
   const active = new Set(row.catalogue.map(category => category.id));
-  const seen = new Set();
-  return row.inactive_assigned.every(category => {
+  if (assigned.size !== row.category_ids.length || active.size !== row.catalogue.length) return false;
+  if (!Object.hasOwn(row, "inactive_assigned")) return true; // Older API revisions omit this list.
+  if (!Array.isArray(row.inactive_assigned)) return false;
+  for (const id of active) assigned.delete(id);
+  for (const category of row.inactive_assigned) {
     if (!exactFields(category, ["id", "name"]) || !isUuid(category.id) ||
-        typeof category.name !== "string" || !assigned.has(category.id) || active.has(category.id) || seen.has(category.id))
-      return false;
-    seen.add(category.id);
-    return true;
-  });
+        typeof category.name !== "string" || !assigned.delete(category.id)) return false;
+  }
+  return assigned.size === 0;
 }
 const ownerSections = [
   ["profile", ["name", "description"], (row, placeId) => isProfile(row, placeId)],
@@ -86,7 +85,7 @@ const ownerSections = [
     Array.isArray(row.category_ids) && row.category_ids.every(isUuid) && Array.isArray(row.catalogue) &&
     row.catalogue.every(category => exactFields(category, ["id", "slug", "name", "icon"]) && isUuid(category.id) &&
       typeof category.slug === "string" && typeof category.name === "string" && isNullableText(category.icon)) &&
-    isInactiveCategoryAssignmentList(row)],
+    hasConsistentCategoryAssignments(row)],
   ["hours", ["hours_json", "hours"], row => isNullableRecord(row.hours_json) && isNullableText(row.hours)],
   ["special-hours", ["special_hours"], row => isNullableRecord(row.special_hours)],
   ["history", ["founding_year", "business_history"], row =>

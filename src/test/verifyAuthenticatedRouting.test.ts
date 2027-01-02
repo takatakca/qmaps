@@ -697,6 +697,12 @@ describe("QMAPS authenticated release verification", () => {
     expect(opened.size).toBe(0);
   });
 
+  it("accepts an older API with no inactive category list", async () => {
+    const { request } = ownerEditorRequests((_origin, section, row) => Response.json(section === "categories"
+      ? { ...row, catalogue: [] } : row));
+    await verifyAuthenticatedRouting(ownerQaFixture(), request, vi.fn(), "owner-editor");
+  });
+
   it("confirms the exact owner section when it includes an assigned inactive category", async () => {
     const { request, closed } = ownerEditorRequests((_origin, section, row) => Response.json(section === "categories"
       ? { ...row, catalogue: [], inactive_assigned: [{ id: ownerId, name: "Ancienne catégorie" }] }
@@ -711,6 +717,15 @@ describe("QMAPS authenticated release verification", () => {
     ["null array", "attributes", (row: object) => Response.json({ ...row, languages: null }), /section attributes/],
     ["wrong array member", "attributes", (row: object) => Response.json({ ...row, languages: [true, null] }), /section attributes/],
     ["extra field", "contact", (row: object) => Response.json({ ...row, marker: privateMarker }), /section contact/],
+    ["missing inactive category", "categories", (row: object) => Response.json({
+      ...row, catalogue: [], inactive_assigned: [],
+    }), /section categories/],
+    ["duplicate assignment", "categories", (row: object) => Response.json({
+      ...row, category_ids: [ownerId, ownerId], inactive_assigned: [],
+    }), /section categories/],
+    ["duplicate catalogue entry", "categories", (row: object) => Response.json({
+      ...row, catalogue: Array(2).fill(ownerEditorRows.categories.catalogue[0]), inactive_assigned: [],
+    }), /section categories/],
     ["unassigned inactive category", "categories", (row: object) => Response.json({
       ...row, inactive_assigned: [{ id: ownerPlace, name: privateMarker }],
     }), /section categories/],

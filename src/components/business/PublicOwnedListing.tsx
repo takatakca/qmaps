@@ -13,12 +13,12 @@ import { Button } from "@/components/ui/button";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
 import { recordDirectoryVisit } from "@/lib/directoryVisit";
 import { publicContentUrl } from "@/lib/businessContent";
-import { STATUS_LABELS } from "@/lib/businessStatus";
+import { isBusinessStatus, isPubliclyVisibleStatus, STATUS_LABELS } from "@/lib/businessStatus";
 import { businessWebsite } from "@/lib/businessWebsite";
 import { loadPublicPlace, QmapsRequestError } from "@/lib/ownedApi";
 import { exampleListingTitle } from "@/lib/exampleListing";
 import { flexsSourceCredit } from "@/lib/flexsSourceCredit";
-import { ownedListingClaimUrl, ownedListingPhotoUrl, ownedListingReturnToSearch, ownedListingReviewUrl, ownedListingUrl, ownedRecentDirectoryUrl } from "@/lib/ownedRoutes";
+import { ownedClaimReturnState, ownedListingClaimUrl, ownedListingPhotoUrl, ownedListingReturnToSearch, ownedListingReviewUrl, ownedListingUrl, ownedRecentDirectoryUrl } from "@/lib/ownedRoutes";
 import { publicListingDirections } from "@/lib/publicListingDirections";
 
 type Result = Awaited<ReturnType<typeof loadPublicPlace>> | { missing: boolean };
@@ -129,7 +129,9 @@ export default function PublicOwnedListing({ id: requestedId, legacyUnavailable 
   const mayLoadDirectorySections = isMatchingRealPlace && typeof place.name === "string" && place.name.trim() &&
     !exampleListingTitle({ id, name: place.name });
   const directions = isMatchingRealPlace ? publicListingDirections(place.latitude, place.longitude) : null;
-  const storefront = isMatchingRealPlace ? publicStorefrontAction(place.storefront_action) : null;
+  // Older APIs omit the status. A canonical link may still resolve after delisting.
+  const listed = operating === undefined || (isBusinessStatus(operating) && isPubliclyVisibleStatus(operating));
+  const storefront = isMatchingRealPlace && listed ? publicStorefrontAction(place.storefront_action) : null;
   const phone = isMatchingRealPlace ? publicBusinessPhone(place.phone) : null;
   const website = isMatchingRealPlace && typeof place.website === "string" ? businessWebsite(place.website) : null;
   const history = isMatchingRealPlace ? publicBusinessHistory(place.founding_year, place.business_history) : null;
@@ -177,7 +179,7 @@ export default function PublicOwnedListing({ id: requestedId, legacyUnavailable 
     </div>
     {!exampleTitle && place.claimable === true && <section className="space-y-2 rounded-lg border p-4" aria-label="Gestion de la fiche">
       <p>Vous représentez ce commerce? L’équipe QMAPS devra vérifier votre demande avant de vous donner accès à la fiche.</p>
-      <Button asChild variant="outline"><Link to={ownedListingClaimUrl(id)}>Demander la gestion de cette fiche</Link></Button>
+      <Button asChild variant="outline"><Link to={ownedListingClaimUrl(id)} state={ownedClaimReturnState(state)}>Demander la gestion de cette fiche</Link></Button>
     </section>}
     {isMatchingRealPlace && <PublicListingHours weekly={place.hours_json} special={place.special_hours} />}
     {mayLoadDirectorySections && <PublicListingAmenities id={id} credentials={result.credentials} />}

@@ -39,6 +39,17 @@ function serve(
   });
 }
 
+const isApi = (url: string) => url.includes("/api/") || url.startsWith("https://api.qmaps.ca/");
+
+async function apiResponse(raw: string) {
+  if (raw.endsWith("/release")) return Response.json(
+    { service: "QMAPS", component: "api", sha: prior }, { headers: { "Cache-Control": "no-store" } },
+  );
+  if (raw.endsWith("/health")) return Response.json({ service: "QMAPS", database: "PostgreSQL" });
+  if (raw.includes("/directory?")) return Response.json({ items: [], next: null });
+  return Response.json({ error: "Connexion requise" }, { status: 401, headers: { "Cache-Control": "no-store" } });
+}
+
 const check = (request: ReturnType<typeof serve>) => runCli(["--web-sha", sha], request);
 
 describe("public Web revision receipt", () => {
@@ -56,6 +67,23 @@ describe("public Web revision receipt", () => {
         site + manifest, ...pages.map(page => site + page), site + entry, ...assets.map(asset => site + asset), site + manifest,
       ]);
     }
+  });
+
+  it("keeps the Web manifest HTTP evidence even if cancelling a 503 body fails", async () => {
+    const cancel = vi.fn(() => { throw new Error("private cancellation details"); });
+    const request = serve(origin => origin === sites[0]
+      ? new Response(new ReadableStream({ cancel }), {
+        status: 503, headers: { "Content-Type": "text/plain; charset=utf-8" },
+      })
+      : response("private malformed manifest", "application/json"));
+    const rows = await check(request);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(rows.map(row => row.error)).toEqual([
+      "HTTP 503, text/plain (attendu HTTP 200 JSON)",
+      "HTTP 200, application/json — JSON invalide",
+    ]);
+    expect(JSON.stringify(rows)).not.toContain("private");
   });
 
   it("does not report success if matching manifests refer to a missing JavaScript entry", async () => {
@@ -123,19 +151,67 @@ describe("public Web revision receipt", () => {
 
   it("keeps Web and API SHA expectations distinct when both are requested", async () => {
     const web = serve();
-    const otherApi = vi.fn(async (raw: string) => {
-      if (raw.endsWith("/release")) return Response.json(
-        { service: "QMAPS", component: "api", sha: prior }, { headers: { "Cache-Control": "no-store" } },
-      );
-      if (raw.endsWith("/health")) return Response.json({ service: "QMAPS", database: "PostgreSQL" });
-      if (raw.includes("/directory?")) return Response.json({ items: [], next: null });
-      return Response.json({ error: "Connexion requise" }, { status: 401, headers: { "Cache-Control": "no-store" } });
-    });
+    const otherApi = vi.fn(apiResponse);
     const rows = await runCli(["--web-sha", sha, "--api-sha", prior], (url: string, options: RequestInit) =>
-      (url.includes("/api/") || url.startsWith("https://api.qmaps.ca/")) ? otherApi(url) : web(url, options));
+      isApi(url) ? otherApi(url) : web(url, options));
     expect(rows.every(result => result.error === null)).toBe(true);
     expect(web).toHaveBeenCalledTimes(28);
     expect(otherApi.mock.calls.filter(([url]) => url.endsWith("/release"))).toHaveLength(8);
+  });
+
+  it.each(["/claim", "/me/directory-preferences"])(
+    "rejects a Web change while %s is still pending",
+    async suffix => {
+      let finished = false;
+      const web = serve((origin, path) =>
+        origin === sites[1] && path === manifest && finished ? Response.json({ sha: prior }) : undefined);
+      const place = "00000000-0000-4000-8000-000000000001";
+      const rows = await runCli(["--web-sha", sha, "--api-sha", prior, "--claim-routes", place],
+        async (url: string, options: RequestInit) => {
+          if (!isApi(url)) return web(url, options);
+          if (url.startsWith(sites[1] + "/") && url.endsWith(suffix)) {
+            // Allow every immediate asset response to settle before this route completes.
+            await new Promise(resolve => setTimeout(resolve, 0));
+            finished = true;
+          }
+          return apiResponse(url);
+        });
+      expect(finished).toBe(true);
+      expect(rows.filter(row => row.error)).toEqual([
+        { url: sites[1] + manifest, phase: expect.stringContaining("après"), error: expect.stringContaining(prior) },
+      ]);
+    },
+  );
+
+  it("reads both initial Web manifests before the first route even without an API SHA", async () => {
+    const finished = new Set<string>();
+    let initialSites: string[] | undefined;
+    const web = serve();
+    const rows = await runCli(["--web-sha", sha, "--claim-routes", "00000000-0000-4000-8000-000000000001"],
+      async (url: string, options: RequestInit) => {
+        if (!isApi(url)) {
+          const result = await web(url, options);
+          if (url.endsWith(manifest)) finished.add(new URL(url).origin);
+          return result;
+        }
+        initialSites ??= [...finished].sort();
+        return apiResponse(url);
+      });
+    expect(rows.every(row => !row.error)).toBe(true);
+    expect(initialSites).toEqual(sites);
+  });
+
+  it("still diagnoses API failures when the initial Web manifest is wrong", async () => {
+    const web = serve((_origin, path) => path === manifest ? Response.json({ sha: prior }) : undefined);
+    const rows = await runCli(["--web-sha", sha, "--api-sha", prior], async (url: string, options: RequestInit) => {
+      if (!isApi(url)) return web(url, options);
+      if (url.endsWith("/me/directory-preferences")) return new Response(null, { status: 503 });
+      return apiResponse(url);
+    });
+    expect(web).toHaveBeenCalledTimes(2);
+    expect(rows.filter(row => row.error?.includes("SHA Web reçu"))).toHaveLength(2);
+    expect(rows.filter(row => row.error?.includes("HTTP 503"))).toHaveLength(3);
+    expect(rows.filter(row => row.url.endsWith("/release") && !row.error)).toHaveLength(8);
   });
 
   it("does not accept different main entries on the homepage and account route", async () => {

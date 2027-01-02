@@ -55,6 +55,45 @@ async function examine() {
 }
 
 describe("administrator claim approval availability", () => {
+  it.each(["masquage", "nouveau nom", "sortie de file"])(
+    "exige une nouvelle confirmation après %s, sans renvoyer la décision", async change => {
+      let rows = [{ ...row, approvalAvailable: true }];
+      const request = vi.fn(async (url: string, options: RequestInit) => {
+        if (url !== queue + account || options.method !== "GET") throw new Error("Lecture de la file attendue");
+        return Response.json(rows);
+      });
+      vi.stubGlobal("fetch", request);
+      const refresh = async () => {
+        await act(async () => { await cache.refetchQueries({ queryKey: ["qmaps-admin", admin, "claims"] }); });
+      };
+      const approve = () => button("Confirmer l’attribution");
+      await examine();
+      await act(async () => checkbox().click());
+      await refresh();
+      expect(approve()).toBeEnabled();
+
+      if (change === "masquage") {
+        rows = [{ ...row, approvalAvailable: false }];
+        await refresh();
+        await vi.waitFor(() => expect(checkbox()).toBeDisabled());
+        expect(checkbox()).not.toBeChecked();
+      } else if (change === "sortie de file") {
+        rows = [];
+        await refresh();
+        await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande en attente."));
+      }
+      rows = [{ ...row, placeName: change === "nouveau nom" ? "Café du Canal" : row.placeName, approvalAvailable: true }];
+      await refresh();
+      await vi.waitFor(() => expect(host).toHaveTextContent(rows[0].placeName));
+      await vi.waitFor(() => expect(checkbox()).toBeEnabled());
+      expect(checkbox()).not.toBeChecked();
+      expect(approve()).toBeDisabled();
+      await act(async () => approve()!.click());
+      expect(request.mock.calls.every(([url, options]) => url === queue + account && options.method === "GET")).toBe(true);
+      await act(async () => checkbox().click());
+      expect(approve()).toBeEnabled();
+    });
+
   it.each([false, null, "true"])("blocks only approval for a row whose current availability is %j", async approvalAvailable => {
     let remaining = true;
     const request = vi.fn(async (url: string, options: RequestInit) => {

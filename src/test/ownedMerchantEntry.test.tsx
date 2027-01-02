@@ -23,6 +23,7 @@ vi.mock("@/components/account/OwnedReviews", () => ({
 const placeId = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
 const ownedPlacesUrl = "/api/v1/browser/me/places?account=qa-owner";
 const ownerProfileUrl = "/api/v1/browser/places/" + placeId + "/profile?account=qa-owner";
+const ownerContactUrl = "/api/v1/browser/places/" + placeId + "/contact?account=qa-owner";
 const ownedPlace = { id: placeId, name: "Commerce de recette", city: "Montréal" };
 type Place = { id: string; name: string; city: string; waitlist_queue_available?: unknown; waitlist_settings_available?: unknown };
 let host: HTMLDivElement;
@@ -109,7 +110,7 @@ function listedCreation(session: string | null = "qa-owner", list?: () => Respon
     if (url === "/api/v1/browser/me") return current
       ? Response.json({ id: current, handle: current, roles: ["user"] })
       : Response.json({ error: "Connexion requise" }, { status: 401 });
-    if (url === "/api/v1/browser/places" && options?.method === "POST") return posts(options);
+    if (url === "/api/v1/browser/places?account=qa-owner" && options?.method === "POST") return posts(options);
     if (url === ownedPlacesUrl && list) return list();
     return normal(url, options);
   });
@@ -119,6 +120,639 @@ function listedCreation(session: string | null = "qa-owner", list?: () => Respon
 async function settle() {
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 }
+
+describe("profil vérifié dans l’en-tête de gestion", () => {
+  it("conserve une seule commande de liste d’attente quand le profil actualise l’en-tête", async () => {
+    signedIn = true;
+    const normal = apiMock([], [{ ...ownedPlace, waitlist_queue_available: true, waitlist_settings_available: true }]);
+    let profile = { id: placeId, name: "Café du parc", description: "Terrasse" };
+    const fetchOwned = vi.fn((path: string, options?: RequestInit) => {
+      if (path === ownerProfileUrl) return Response.json(profile);
+      if (path.endsWith("/guest-settings")) return Response.json({ waitlist: false, reservations: true });
+      if (path.includes("/waitlist/queue")) return Response.json({ requests: [], nextCursor: null });
+      return normal(path, options);
+    });
+    vi.stubGlobal("fetch", fetchOwned);
+    await open(ownedListingManageUrl(placeId));
+    const settings = () => host.querySelectorAll('section[aria-label="Liste d’attente publique"]');
+    await vi.waitFor(() => expect(host.querySelector("h2")).toHaveTextContent(profile.name));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Activer la liste d’attente"));
+    expect(settings()).toHaveLength(1);
+    const panel = settings()[0];
+    profile = { ...profile, description: "Terrasse et jardin" };
+    await act(async () => cache.refetchQueries({ queryKey: ["qmaps-owned-place-profile", "qa-owner", placeId] }));
+    await vi.waitFor(() => expect(host.querySelector("h2 + p + p")).toHaveTextContent(profile.description));
+    expect(settings()).toHaveLength(1);
+    expect(settings()[0]).toBe(panel);
+    expect(fetchOwned.mock.calls.filter(([path]) => path.endsWith("/guest-settings"))
+      .map(([, options]) => options?.method)).toEqual(["GET"]);
+  });
+
+  it("suit les relectures du profil sans modifier le brouillon ni recharger la liste", async () => {
+    signedIn = true;
+    const normal = apiMock([], [ownedPlace]);
+    let profile: { id: string; name: string; description: string | null } = {
+      id: placeId, name: "Café du marché", description: "Cuisine de saison",
+    };
+    const fetchOwned = vi.fn((path: string, options?: RequestInit) =>
+      path === ownerProfileUrl ? Response.json(profile) : normal(path, options));
+    vi.stubGlobal("fetch", fetchOwned);
+    await open(ownedListingManageUrl(placeId));
+    await vi.waitFor(() => expect(host.querySelector("#owned-profile-name")).toHaveValue(profile.name));
+    expect(host.querySelector("h2")).toHaveTextContent(profile.name);
+    expect(host.querySelector("h2 + p + p")).toHaveTextContent("Cuisine de saison");
+    const reads = () => fetchOwned.mock.calls.filter(([path]) => path === ownedPlacesUrl).length;
+    const before = reads();
+    const field = host.querySelector<HTMLInputElement>("#owned-profile-name")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "Mon brouillon");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    profile = { id: placeId, name: "Nouvelle enseigne", description: null };
+    await act(async () => cache.refetchQueries({ queryKey: ["qmaps-owned-place-profile", "qa-owner", placeId] }));
+    await vi.waitFor(() => expect(host).toHaveTextContent("La fiche a changé pendant votre modification."));
+    expect(host.querySelector("h2")).toHaveTextContent(profile.name);
+    expect(host.querySelector("h2 + p + p")).toBeNull();
+    expect(host.querySelector("#owned-profile-description")).toHaveValue("Cuisine de saison");
+    expect(field).toHaveValue("Mon brouillon");
+    expect(reads()).toBe(before);
+    expect(fetchOwned.mock.calls.filter(([path]) => path === ownerProfileUrl)
+      .map(([, options]) => options?.method)).toEqual(["GET", "GET"]);
+  });
+});
+
+describe("transfert pendant l’ouverture ou la modification d’une fiche", () => {
+  async function openManagement(direct: boolean) {
+    await open(direct ? ownedListingManageUrl(placeId) : ownedMerchantUrl);
+    if (!direct) {
+      const card = () => [...host.querySelectorAll("button")].find(item => item.textContent?.startsWith(ownedPlace.name));
+      await vi.waitFor(() => expect(card()).toBeEnabled());
+      await act(async () => card()!.click());
+    }
+  }
+
+  it.each([
+    [true, false], [false, false], [true, true], [false, true],
+  ])("revérifie les droits dès le premier GET profil 404 (lien direct %s, session modifiée %s)", async (direct, changed) => {
+    signedIn = true;
+    const normal = apiMock([], [ownedPlace], false);
+    // The transfer completes after all initial catalogue reads but before the
+    // very first profile response. No previous profile is available in cache.
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    let transferred = false;
+    const fetchOwned = vi.fn(async (path: string, options?: RequestInit) => {
+      if (path === ownerProfileUrl) await pending;
+      if (transferred && path === ownedPlacesUrl) return changed
+        ? Response.json({ error: "Session modifiée" }, { status: 409 }) : Response.json([]);
+      return normal(path, options);
+    });
+    vi.stubGlobal("fetch", fetchOwned);
+    await openManagement(direct);
+    const calls = fetchOwned.mock.calls;
+    await vi.waitFor(() => expect(calls.some(([url]) => url === ownerProfileUrl)).toBe(true));
+    const before = calls.length;
+    transferred = true;
+    await act(async () => release());
+    await vi.waitFor(() => expect(host).toHaveTextContent(changed
+      ? "Vérifier ma connexion" : /ne fait (pas|plus) partie des commerces/));
+    expect(host.querySelector("#owned-profile-name, [data-gallery], #post-title")).toBeNull();
+    expect(host).not.toHaveTextContent("Gérer les avis");
+    expect(calls.every(([, options]) => options?.method === "GET")).toBe(true);
+    expect(calls.slice(before).filter(([url]) => url === ownedPlacesUrl)).toHaveLength(1);
+    expect(calls.filter(([url]) => url === ownerProfileUrl)).toHaveLength(1);
+  });
+
+  const rightsButtons = () => [...host.querySelectorAll("button")].filter(item => item.textContent === "Revérifier mes droits");
+
+  it.each([403, 503])("relit les droits depuis la fiche ouverte et conserve la saisie si elle reste gérée (%s)", async status => {
+    signedIn = true;
+    const normal = apiMock();
+    let catalogue = () => Promise.resolve(Response.json([ownedPlace]));
+    const fetchOwned = vi.fn((path: string, options?: RequestInit) => path === ownedPlacesUrl ? catalogue() : normal(path, options));
+    vi.stubGlobal("fetch", fetchOwned);
+    await openManagement(false);
+    await vi.waitFor(() => expect(host.querySelector("#owned-profile-name")).toHaveValue(ownedPlace.name));
+    const field = host.querySelector<HTMLInputElement>("#owned-profile-name")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "Mon brouillon");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    catalogue = () => Promise.resolve(Response.json({ error: "Catalogue indisponible" }, { status }));
+    await act(async () => cache.refetchQueries({ queryKey: ["qmaps-owned-places", "qa-owner", "merchant"], exact: true }));
+    await vi.waitFor(() => expect(rightsButtons()).toHaveLength(1));
+    expect(host).toHaveTextContent("Impossible de vérifier vos droits de gestion.");
+    expect(host).not.toHaveTextContent("Le réglage de la liste d’attente reste à confirmer.");
+    expect(field).toHaveValue("Mon brouillon");
+    const before = fetchOwned.mock.calls.length;
+    let resolve!: (response: Response) => void;
+    catalogue = () => new Promise<Response>(finish => { resolve = finish; });
+    await act(async () => rightsButtons()[0].click());
+    await vi.waitFor(() => expect(rightsButtons()[0]).toBeDisabled());
+    await act(async () => resolve(Response.json([ownedPlace])));
+    await vi.waitFor(() => expect(rightsButtons()).toHaveLength(0));
+    expect(host.querySelector("#owned-profile-name")).toHaveValue("Mon brouillon");
+    const calls = fetchOwned.mock.calls.slice(before);
+    expect(calls.filter(([path]) => path === ownedPlacesUrl)).toHaveLength(1);
+    expect(calls.some(([path]) => path === ownerProfileUrl)).toBe(false);
+    expect(calls.every(([, options]) => options?.method === "GET")).toBe(true);
+  });
+
+  async function toggleWaitlist(direct: boolean, lost: boolean, catalogue: () => Response, result: "refused" | "saved" | "changed" | "unavailable" = "refused") {
+    signedIn = true;
+    const normal = apiMock([], [withWaitlist]);
+    const settings = "/api/v1/browser/places/" + placeId + "/guest-settings";
+    const requests: string[] = [];
+    let editing = false;
+    vi.stubGlobal("fetch", async (path: string, options?: RequestInit) => {
+      if (path === settings + "?account=qa-owner" && options?.method === "PUT") {
+        requests.push("PUT réglages");
+        if (result === "saved") return new Response(null, { status: 204 });
+        if (result === "unavailable") return Response.json({
+          code: "guest_settings_update_not_attempted", error: "Service indisponible",
+        }, { status: 503 });
+        if (lost) throw new TypeError("Réponse interrompue");
+        return Response.json({ error: "Accès refusé" }, { status: 403 });
+      }
+      if (path === settings) {
+        if (requests.length || (editing && result === "changed")) requests.push("GET public");
+        // An open list after a refusal can belong to the new owner.
+        return Response.json({ reservations: true, waitlist: requests.length > 0 });
+      }
+      if (requests.length && path === ownedPlacesUrl) {
+        requests.push("GET catalogue");
+        return catalogue();
+      }
+      return normal(path, options);
+    });
+    await openManagement(direct);
+    const toggle = () => [...host.querySelectorAll("button")].find(item => item.textContent === "Activer la liste d’attente");
+    await vi.waitFor(() => expect(toggle()).toBeEnabled());
+    const field = host.querySelector<HTMLInputElement>("#owned-profile-name")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "Mon brouillon");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    editing = true;
+    await act(async () => toggle()!.click());
+    return requests;
+  }
+
+  it.each([
+    ["liste", true, false], ["lecture du brouillon", false, false],
+    ["disponibilité", true, false], ["reçu de disponibilité", false, false],
+    ["correction", false, false], ["reçu de correction", true, false],
+    ["reçu de disponibilité", true, true], ["correction", false, true],
+  ] as const)("revérifie la gestion si le menu disparaît pendant %s (lien direct %s, panne du catalogue %s)",
+    async (step, direct, outage) => {
+      signedIn = true;
+      const shop = { ...ownedPlace, owner_menu_availability_available: true, owner_menu_draft_edit_available: true };
+      const normal = apiMock([], [shop]);
+      const base = "/api/v1/browser/places/" + placeId + "/owner-menu";
+      const article = { itemId: "0c8b1665-bed9-4c2b-8095-d12c563d0503", name: "Soupe en préparation", description: null,
+        category: null, currency: "CAD", priceCents: 750, revision: "2027-01-01T15:00:00.123456Z", isAvailable: false };
+      const scope = { account: "qa-owner", placeId };
+      const requests: string[] = [];
+      let missing = false;
+      let offline = outage;
+      const lost = step.startsWith("reçu");
+      const editing = step.endsWith("correction") || step === "lecture du brouillon";
+      vi.stubGlobal("fetch", async (path: string, options?: RequestInit) => {
+        if (missing && path === ownedPlacesUrl) {
+          requests.push("GET catalogue");
+          return offline ? Response.json({ error: "Indisponible" }, { status: 503 }) : Response.json([]);
+        }
+        if (!path.startsWith(base)) return normal(path, options);
+        if (options?.method === "PUT") {
+          requests.push("PUT article");
+          if (lost) return Response.json({ error: "Réponse interrompue" }, { status: 503 });
+        } else if (step !== "liste" && path === base + "?account=qa-owner") {
+          return Response.json({ ...scope, items: [article], nextCursor: null });
+        } else if (editing && step !== "lecture du brouillon" && !requests.length) {
+          return Response.json({ ...scope, ...article });
+        } else requests.push("GET menu");
+        missing = true;
+        return Response.json({ error: "Introuvable" }, { status: 404 });
+      });
+      await openManagement(direct);
+      async function click(label: string) {
+        const button = () => [...host.querySelectorAll("button")].find(el => el.textContent === label);
+        await vi.waitFor(() => expect(button()).toBeEnabled());
+        await act(async () => button()!.click());
+      }
+      await click("Gérer la disponibilité du menu");
+      if (editing) {
+        await click("Corriger le brouillon");
+        if (step !== "lecture du brouillon") {
+          const name = host.querySelector<HTMLInputElement>('[aria-label="Corrections du brouillon"] input[name=name]')!;
+          await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Velouté maison");
+            name.dispatchEvent(new Event("input", { bubbles: true }));
+          });
+          await click("Vérifier les corrections");
+          await click("Enregistrer les corrections");
+        }
+      } else if (step !== "liste") {
+        await click("Marquer disponible");
+        await click("Confirmer la disponibilité");
+      }
+      expect(host).not.toHaveTextContent(article.name);
+      if (offline) {
+        await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de vérifier vos droits de gestion."));
+        expect(rightsButtons()).toHaveLength(1);
+        offline = false;
+        await click("Revérifier mes droits");
+      }
+      await vi.waitFor(() => expect(host).toHaveTextContent(/ne fait (pas|plus) partie des commerces/));
+      expect(host.querySelector("#owned-profile-name, [data-gallery], #post-title")).toBeNull();
+      expect(requests).toEqual([
+        ...(step === "liste" || step === "lecture du brouillon" ? ["GET menu"] : ["PUT article", ...(lost ? ["GET menu"] : [])]),
+        "GET catalogue", ...(outage ? ["GET catalogue"] : []),
+      ]);
+    });
+
+  const withWaitlist = { ...ownedPlace, waitlist_queue_available: true, waitlist_settings_available: true };
+  async function decideInQueue(direct: boolean, catalogue: () => Response, lost = false) {
+    signedIn = true;
+    const normal = apiMock([], [{ ...ownedPlace, waitlist_queue_available: true }]);
+    const requests: string[] = [];
+    const row = {
+      id: "c1000000-0000-4000-8000-000000000003", guest_name: "Cliente de recette",
+      status: "pending", party_size: 2, created_at: "2026-12-01T13:00:00.000Z",
+    };
+    vi.stubGlobal("fetch", async (path: string, options?: RequestInit) => {
+      if (path.includes("/waitlist/queue")) {
+        if (options?.method === "PATCH") {
+          requests.push("PATCH décision");
+          if (lost) throw new TypeError("Réponse interrompue");
+        } else if (!requests.length) return Response.json({ requests: [row], nextCursor: null });
+        else requests.push("GET file");
+        return Response.json({ error: "Introuvable" }, { status: 404 });
+      }
+      if (requests.length && path === ownedPlacesUrl) {
+        requests.push("GET catalogue");
+        return catalogue();
+      }
+      return normal(path, options);
+    });
+    await openManagement(direct);
+    for (const label of ["Ouvrir la liste d’attente", "Accepter"]) {
+      const button = () => [...host.querySelectorAll("button")].find(el => el.textContent === label);
+      await vi.waitFor(() => expect(button()).toBeEnabled());
+      await act(async () => button()!.click());
+    }
+    return requests;
+  }
+
+  it.each([[true, false], [false, false], [true, true]])(
+    "ferme la gestion après transfert pendant la décision de file (lien direct %s, réponse perdue %s)", async (direct, lost) => {
+      const requests = await decideInQueue(direct, () => Response.json([]), lost);
+      await vi.waitFor(() => expect(host).toHaveTextContent(/ne fait (pas|plus) partie des commerces/));
+      expect(host).not.toHaveTextContent("Cliente de recette");
+      expect(host.querySelector("#owned-profile-name")).toBeNull();
+      expect(requests).toEqual(["PATCH décision", ...(lost ? ["GET file"] : []), "GET catalogue"]);
+    });
+
+  it("ne déduit pas un transfert du seul refus d’une décision et permet de relire le catalogue", async () => {
+    let unavailable = true;
+    const requests = await decideInQueue(true, () => unavailable
+      ? Response.json({ error: "Indisponible" }, { status: 503 }) : Response.json([withWaitlist]));
+    await vi.waitFor(() => expect(rightsButtons()).toHaveLength(1));
+    expect(host).not.toHaveTextContent("Cliente de recette");
+    expect(host.querySelector("#owned-profile-name")).toHaveValue(ownedPlace.name);
+    unavailable = false;
+    await act(async () => rightsButtons()[0].click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Ouvrir la liste d’attente"));
+    expect(requests).toEqual(["PATCH décision", "GET catalogue", "GET catalogue"]);
+  });
+
+  it.each([
+    [true, false], [false, false], [true, true], [false, true],
+  ])("ferme la gestion après transfert pendant le réglage de la liste d’attente (lien direct %s, reçu perdu %s)",
+    async (direct, lost) => {
+      const requests = await toggleWaitlist(direct, lost, () => Response.json([]));
+      await vi.waitFor(() => expect(host).toHaveTextContent(/ne fait (pas|plus) partie des commerces/));
+      expect(host.querySelector("#owned-profile-name, [data-gallery], #post-title")).toBeNull();
+      expect(host.querySelector('[aria-label="Liste d’attente publique"]')).toBeNull();
+      expect(requests).toEqual(["PUT réglages", "GET catalogue"]);
+    });
+
+  it.each([true, false])("garde le brouillon si le réglage n’a pas été tenté (lien direct %s)", async direct => {
+    const requests = await toggleWaitlist(direct, false, () => Response.json([withWaitlist]), "unavailable");
+    await vi.waitFor(() => expect(host).toHaveTextContent("Le réglage n’a pas été enregistré."));
+    expect(host.querySelector("#owned-profile-name")).toHaveValue("Mon brouillon");
+    expect(host).not.toHaveTextContent("La liste d’attente est ouverte.");
+    expect(requests).toEqual(["PUT réglages"]);
+  });
+
+  it.each(["saved", "changed"] as const)("revérifie la gestion même si le réglage demandé est déjà enregistré (%s)", async result => {
+    const requests = await toggleWaitlist(true, false, () => Response.json([]), result);
+    await vi.waitFor(() => expect(host.querySelector("#owned-profile-name")).toBeNull());
+    expect(host).toHaveTextContent(/ne fait (pas|plus) partie des commerces/);
+    expect(requests).toEqual([result === "saved" ? "PUT réglages" : "GET public", "GET catalogue"]);
+  });
+
+  it.each([false, true])("préserve la gestion et relit la liste d’attente si le catalogue confirme encore la fiche (reçu perdu %s)",
+    async lost => {
+      const requests = await toggleWaitlist(true, lost, () => Response.json([withWaitlist]));
+      await vi.waitFor(() => expect(host).toHaveTextContent("La liste d’attente est ouverte."));
+      expect(host.querySelector("#owned-profile-name")).toHaveValue("Mon brouillon");
+      expect(host.textContent?.includes("Ce compte n’est pas autorisé à modifier la liste")).toBe(!lost);
+      expect(requests).toEqual(["PUT réglages", "GET catalogue", "GET public"]);
+    });
+
+  it("conserve le brouillon sans confirmer la liste d’attente si le catalogue est indisponible", async () => {
+    const requests = await toggleWaitlist(true, true, () => Response.json({ error: "Indisponible" }, { status: 503 }));
+    await vi.waitFor(() => expect(host.querySelector('[aria-label="Liste d’attente publique"]')).toBeNull());
+    expect(host.querySelector("#owned-profile-name")).toHaveValue("Mon brouillon");
+    expect(requests).toEqual(["PUT réglages", "GET catalogue"]);
+  });
+
+  it.each([
+    [true, false, true], [false, false, false], [true, true, false], [false, true, true],
+  ])("propose de relire les droits après une panne du catalogue sans répéter le réglage (lien direct %s, réponse perdue %s, transfert %s)",
+    async (direct, lost, transferred) => {
+      let offline = true;
+      const requests = await toggleWaitlist(direct, lost, () => offline
+        ? Response.json({ error: "Indisponible" }, { status: 503 })
+        : Response.json(transferred ? [] : [withWaitlist]));
+      await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de vérifier vos droits de gestion."));
+      expect(rightsButtons()).toHaveLength(1);
+      expect(host.textContent?.includes("La modification de la liste d’attente a été refusée.")).toBe(!lost);
+      expect(host.querySelector("#owned-profile-name")).toHaveValue("Mon brouillon");
+      expect(host.querySelector('[aria-label="Liste d’attente publique"]')).toBeNull();
+      expect(requests).toEqual(["PUT réglages", "GET catalogue"]);
+
+      offline = false;
+      await act(async () => rightsButtons()[0].click());
+      if (transferred) {
+        await vi.waitFor(() => expect(host).toHaveTextContent(/ne fait (pas|plus) partie des commerces/));
+        expect(host.querySelector("#owned-profile-name")).toBeNull();
+      } else {
+        await vi.waitFor(() => expect(host).toHaveTextContent("La liste d’attente est ouverte."));
+        expect(host.querySelector("#owned-profile-name")).toHaveValue("Mon brouillon");
+      }
+      expect(rightsButtons()).toHaveLength(0);
+      expect(requests).toEqual(["PUT réglages", "GET catalogue", "GET catalogue", ...(transferred ? [] : ["GET public"])]);
+    });
+
+  const ownerHistoryUrl = "/api/v1/browser/places/" + placeId + "/history?account=qa-owner";
+  const ownerSpecialHoursUrl = "/api/v1/browser/places/" + placeId + "/special-hours?account=qa-owner";
+  const ownerHoursUrl = "/api/v1/browser/places/" + placeId + "/hours?account=qa-owner";
+  const ownerAddressUrl = "/api/v1/browser/places/" + placeId + "/address?account=qa-owner";
+  const address = { id: placeId, address: "12 rue de recette", city: ownedPlace.city, region: "Québec",
+    postal_code: null, latitude: null, longitude: null };
+  const sections = {
+    profil: { endpoint: ownerProfileUrl, selector: "#owned-profile-name", initial: ownedPlace.name, draft: "Nouvelle enseigne" },
+    coordonnées: { endpoint: ownerContactUrl, selector: "#owned-contact-phone", initial: "", draft: "514 555-0123" },
+    "horaires spéciaux": { endpoint: ownerSpecialHoursUrl, selector: "[aria-label='Modifier mes heures spéciales'] input[placeholder]",
+      initial: "Fermeture", draft: "Congé exceptionnel" },
+    histoire: { endpoint: ownerHistoryUrl, selector: "[aria-label='Modifier l’histoire du commerce'] textarea",
+      initial: "Depuis 1990", draft: "Depuis 1991" },
+    horaires: { endpoint: ownerHoursUrl, selector: "#h-monday-0-o", initial: "09:00", draft: "08:00" },
+    adresse: { endpoint: ownerAddressUrl, selector: "#owned-address-line1", initial: address.address, draft: "24 rue du reçu" },
+  };
+  async function editBeforeTransfer(direct: boolean, lostReceipt: boolean, catalogue: () => Response,
+    section: keyof typeof sections = "profil") {
+    const { endpoint, selector, initial, draft } = sections[section];
+    signedIn = true;
+    const normal = apiMock([], [ownedPlace]);
+    const requests: string[] = [];
+    let submitted = false;
+    let missingOnReadback = lostReceipt;
+    vi.stubGlobal("fetch", async (path: string, options?: RequestInit) => {
+      if (path === endpoint && options?.method === "PUT") {
+        submitted = true;
+        requests.push(`PUT ${section}`);
+        if (lostReceipt) throw new TypeError("Réponse interrompue");
+        return Response.json({ error: "Fiche introuvable" }, { status: 404 });
+      }
+      if (submitted && path === "/api/v1/browser/me") requests.push("GET session");
+      if (submitted && path === ownedPlacesUrl) {
+        requests.push("GET catalogue");
+        return catalogue();
+      }
+      if (submitted && path === endpoint) {
+        requests.push(`GET ${section}`);
+        if (missingOnReadback) {
+          missingOnReadback = false;
+          return Response.json({ error: "Introuvable" }, { status: 404 });
+        }
+      }
+      if (path === ownerHistoryUrl && section === "histoire") return Response.json({
+        id: placeId, founding_year: 1990, business_history: initial,
+      });
+      if (path === ownerSpecialHoursUrl && section === "horaires spéciaux") return Response.json({
+        id: placeId, special_hours: { "2026-12-25": { closed: true, blocks: [], note: initial } },
+      });
+      if (path === ownerHoursUrl && section === "horaires") return Response.json({ id: placeId, hours_json: null, hours: null });
+      if (path === ownerAddressUrl && section === "adresse") return Response.json(address);
+      if (path === ownerContactUrl) return Response.json({ id: placeId, phone: null, website: null });
+      return normal(path, options);
+    });
+    await openManagement(direct);
+    await vi.waitFor(() => expect(host.querySelector(selector)).toHaveValue(initial));
+    const field = host.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
+    const form = field.form ?? field.closest<HTMLElement>("section")!;
+    const label = section === "histoire" ? "Enregistrer l’histoire"
+      : section === "horaires spéciaux" ? "Enregistrer les heures spéciales" : "Enregistrer les heures";
+    const save = field.form ? form.querySelector<HTMLButtonElement>("button[type=submit]")!
+      : [...form.querySelectorAll("button")].find(item => item.textContent === label)!;
+    const submit = () => field.form ? field.form.requestSubmit() : save.click();
+    await act(async () => {
+      const proto = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(field, draft);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(save).toBeEnabled();
+    await act(async () => submit());
+    return { form, field, requests, save, submit };
+  }
+
+  it.each([
+    [true, false], [false, false], [true, true], [false, true],
+  ])("ferme la gestion après un 404 des coordonnées confirmé par le catalogue (lien direct %s, reçu perdu %s)",
+    async (direct, lostReceipt) => {
+      const { requests } = await editBeforeTransfer(direct, lostReceipt, () => Response.json([]), "coordonnées");
+      await vi.waitFor(() => expect(host).toHaveTextContent(/ne fait (pas|plus) partie des commerces/));
+      expect(host.querySelector("#owned-contact-phone, #owned-profile-name, [data-gallery], #post-title")).toBeNull();
+      expect(requests).toEqual(["PUT coordonnées", ...(lostReceipt ? ["GET coordonnées"] : []), "GET catalogue"]);
+    });
+
+  it.each([true, false])("garde le téléphone en brouillon sans rejouer le PUT des coordonnées (panne %s)", async outage => {
+    let unavailable = outage;
+    const { form, field, requests, submit } = await editBeforeTransfer(true, false, () => unavailable
+      ? Response.json({ error: "Indisponible" }, { status: 503 }) : Response.json([ownedPlace]), "coordonnées");
+    const save = form.querySelector("button[type=submit]");
+    await vi.waitFor(() => expect(form).toHaveTextContent("Votre brouillon est conservé"));
+    await vi.waitFor(() => expect(cache.isFetching()).toBe(0));
+    expect(save).toBeDisabled();
+    expect(field).toHaveValue("514 555-0123");
+    await act(async () => submit());
+    expect(requests).toEqual(["PUT coordonnées", "GET catalogue"]);
+    unavailable = false;
+    const retry = [...form.querySelectorAll("button")].find(item => item.textContent === "Réessayer");
+    await act(async () => retry!.click());
+    await vi.waitFor(() => expect(save).toBeEnabled());
+    expect(field).toHaveValue("514 555-0123");
+    expect(form).not.toHaveTextContent("Introuvable");
+    expect(requests).toEqual(["PUT coordonnées", "GET catalogue", "GET catalogue", "GET coordonnées"]);
+  });
+
+  it("masque la gestion si la session change pendant le contrôle des coordonnées", async () => {
+    const { requests } = await editBeforeTransfer(false, false,
+      () => Response.json({ error: "Session modifiée" }, { status: 409 }), "coordonnées");
+    await vi.waitFor(() => expect(host).toHaveTextContent("Vérifier ma connexion"));
+    expect(host.querySelector("#owned-contact-phone, #owned-profile-name, [data-gallery], #post-title")).toBeNull();
+    expect(requests).toEqual(["PUT coordonnées", "GET catalogue"]);
+  });
+
+  it("tolère une ancienne API sans coordonnées dès la première lecture", async () => {
+    signedIn = true;
+    const normal = apiMock([], [ownedPlace]);
+    const fetchOwned = vi.fn((path: string, options?: RequestInit) => path === ownerContactUrl
+      ? Response.json({ error: "Introuvable" }, { status: 404 }) : normal(path, options));
+    vi.stubGlobal("fetch", fetchOwned);
+    await openManagement(false);
+    await vi.waitFor(() => expect(host.querySelector("#owned-profile-name")).toHaveValue(ownedPlace.name));
+    await vi.waitFor(() => expect(cache.isFetching()).toBe(0));
+    expect(host.querySelector("#owned-contact-phone")).toBeNull();
+    expect(fetchOwned.mock.calls.filter(([url]) => url === ownedPlacesUrl)).toHaveLength(1);
+    expect(fetchOwned.mock.calls.filter(([url]) => url === ownerContactUrl)).toHaveLength(1);
+  });
+
+  describe.each(["adresse", "horaires", "horaires spéciaux", "histoire"] as const)("%s", section => {
+    const { endpoint, selector, draft } = sections[section];
+
+    it.each([
+      [true, false], [false, false], [true, true], [false, true],
+    ])("ferme la gestion après un 404 de la section confirmé par le catalogue (lien direct %s, reçu perdu %s)",
+      async (direct, lostReceipt) => {
+        const { requests } = await editBeforeTransfer(direct, lostReceipt, () => Response.json([]), section);
+        await vi.waitFor(() => expect(host).toHaveTextContent(/ne fait (pas|plus) partie des commerces/));
+        expect(host.querySelector(selector)).toBeNull();
+        expect(host.querySelector("#h-monday-0-o, #owned-address-line1, #owned-contact-phone, #owned-profile-name, [data-gallery], #post-title")).toBeNull();
+        expect(requests).toEqual([`PUT ${section}`, ...(lostReceipt ? [`GET ${section}`] : []), "GET catalogue"]);
+      });
+
+    it.each([
+      [true, false], [false, false], [true, true], [false, true],
+    ])("conserve la saisie sans rejouer le PUT après le 404 (panne %s, reçu perdu %s)", async (outage, lostReceipt) => {
+      let unavailable = outage;
+      const { form, field, requests, save, submit } = await editBeforeTransfer(true, lostReceipt, () => unavailable
+        ? Response.json({ error: "Indisponible" }, { status: 503 }) : Response.json([ownedPlace]), section);
+      const beforeRetry = [`PUT ${section}`, ...(lostReceipt ? [`GET ${section}`] : []), "GET catalogue"];
+      await vi.waitFor(() => expect(form).toHaveTextContent(section === "adresse" ? "Votre brouillon est conservé" : "Votre saisie est conservée"));
+      await vi.waitFor(() => expect(cache.isFetching()).toBe(0));
+      if (section === "horaires spéciaux") {
+        // Special dates stay hidden until the same account has been verified.
+        expect(host.querySelector(selector)).toBeNull();
+        expect(save).not.toBeInTheDocument();
+        expect(requests).toEqual(beforeRetry);
+        const retry = [...form.querySelectorAll("button")].find(item => item.textContent === "Vérifier ma connexion");
+        const checks = ["GET session", "GET catalogue"];
+        if (unavailable) {
+          await act(async () => retry!.click());
+          await vi.waitFor(() => expect(retry).toBeEnabled());
+          expect(host.querySelector(selector)).toBeNull();
+          expect(requests).toEqual([...beforeRetry, ...checks]);
+        }
+        unavailable = false;
+        await act(async () => retry!.click());
+        await vi.waitFor(() => expect(host.querySelector(selector)).toHaveValue(draft));
+        expect(requests).toEqual([...beforeRetry, ...(outage ? checks : []), ...checks, `GET ${section}`]);
+        return;
+      }
+      expect(form).toBeInTheDocument();
+      expect(save).toBeDisabled();
+      expect(field).toHaveValue(draft);
+      if (section === "adresse") expect(host.querySelector("h2 + p")).not.toHaveTextContent(draft);
+      else expect(form).not.toHaveTextContent(section === "histoire" ? "Historique enregistré." : "Heures enregistrées.");
+      await act(async () => submit());
+      expect(requests).toEqual(beforeRetry);
+      unavailable = false;
+      const retry = [...form.querySelectorAll("button")].find(item => item.textContent === "Réessayer");
+      await act(async () => retry!.click());
+      await vi.waitFor(() => expect(save).toBeEnabled());
+      expect(field).toHaveValue(draft);
+      expect(form).not.toHaveTextContent("Introuvable");
+      expect(requests).toEqual([...beforeRetry, ...(section === "histoire" ? ["GET session"] : []), "GET catalogue", `GET ${section}`]);
+    });
+
+    it("masque la gestion si la session change pendant le contrôle de la section", async () => {
+      const { requests } = await editBeforeTransfer(false, false,
+        () => Response.json({ error: "Session modifiée" }, { status: 409 }), section);
+      // The special-hours panel also offers this button while the catalogue
+      // check is pending. Wait for the account refusal from the workspace.
+      await vi.waitFor(() => expect(host).toHaveTextContent("Session modifiée"));
+      expect(host).toHaveTextContent("Vérifier ma connexion");
+      expect(host.querySelector(selector)).toBeNull();
+      expect(host.querySelector("#h-monday-0-o, #owned-address-line1, #owned-profile-name, [data-gallery], #post-title")).toBeNull();
+      expect(requests).toEqual([`PUT ${section}`, "GET catalogue"]);
+    });
+
+    it("tolère une ancienne API sans cette section dès la première lecture", async () => {
+      signedIn = true;
+      const normal = apiMock([], [ownedPlace]);
+      const fetchOwned = vi.fn((path: string, options?: RequestInit) => path === endpoint
+        ? Response.json({ error: "Introuvable" }, { status: 404 }) : normal(path, options));
+      vi.stubGlobal("fetch", fetchOwned);
+      await openManagement(false);
+      await vi.waitFor(() => expect(host.querySelector("#owned-profile-name")).toHaveValue(ownedPlace.name));
+      await vi.waitFor(() => expect(cache.isFetching()).toBe(0));
+      expect(host.querySelector(selector)).toBeNull();
+      if (section === "horaires spéciaux") expect(host.querySelector("[aria-label='Modifier mes heures spéciales']")).toBeNull();
+      expect(fetchOwned.mock.calls.filter(([url]) => url === ownedPlacesUrl)).toHaveLength(1);
+      expect(fetchOwned.mock.calls.filter(([url]) => url === endpoint)).toHaveLength(1);
+    });
+  });
+
+  it.each([true, false])("ferme la gestion après un PUT 404 et un retrait confirmé du catalogue (lien direct %s)", async direct => {
+    const { requests } = await editBeforeTransfer(direct, false, () => Response.json([]));
+    await vi.waitFor(() => expect(host).toHaveTextContent(/ne fait (pas|plus) partie des commerces/));
+    expect(host.querySelector("#owned-profile-name, [data-gallery], #post-title")).toBeNull();
+    expect(requests).toEqual(["PUT profil", "GET catalogue"]);
+  });
+
+  it("revérifie aussi la gestion si la relecture du reçu échoue en 404", async () => {
+    const { requests } = await editBeforeTransfer(false, true, () => Response.json([]));
+    await vi.waitFor(() => expect(host).toHaveTextContent("ne fait plus partie des commerces"));
+    expect(requests).toEqual(["PUT profil", "GET profil", "GET catalogue"]);
+  });
+
+  it.each([true, false])("préserve le brouillon après un catalogue 503 sans renvoyer le PUT (lien direct %s)", async direct => {
+    let outage = true;
+    const { form, field, requests, submit } = await editBeforeTransfer(direct, false, () => outage
+      ? Response.json({ error: "Indisponible" }, { status: 503 }) : Response.json([ownedPlace]));
+    const save = form.querySelector("button[type=submit]");
+    await vi.waitFor(() => expect(form).toHaveTextContent("Votre brouillon est conservé"));
+    await vi.waitFor(() => expect(cache.isFetching()).toBe(0));
+    expect(field).toHaveValue("Nouvelle enseigne");
+    expect(save).toBeDisabled();
+    await act(async () => submit());
+    expect(requests).toEqual(["PUT profil", "GET catalogue"]);
+    expect(form).toBeInTheDocument();
+    outage = false;
+    const retry = [...form.querySelectorAll("button")].find(item => item.textContent === "Réessayer");
+    await act(async () => retry!.click());
+    await vi.waitFor(() => expect(save).toBeEnabled());
+    expect(field).toHaveValue("Nouvelle enseigne");
+    expect(form).not.toHaveTextContent("Introuvable");
+    expect(requests).toEqual(["PUT profil", "GET catalogue", "GET catalogue", "GET profil"]);
+  });
+
+  it.each([
+    [true, 409], [false, 409], [true, 401], [false, 401],
+  ] as const)("retire les commandes en cas de refus de session (lien direct %s, statut %s)", async (direct, status) => {
+    const { requests } = await editBeforeTransfer(direct, false,
+      () => Response.json({ error: status === 409 ? "Session modifiée" : "Session expirée" }, { status }));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Vérifier ma connexion"));
+    expect(host).not.toHaveTextContent("Revérifier mes droits");
+    expect(host.querySelector("#owned-profile-name, [data-gallery], #post-title")).toBeNull();
+    expect(requests).toEqual(["PUT profil", "GET catalogue"]);
+  });
+});
 
 describe("verified address in the merchant heading", () => {
   const other = { id: "a54c1742-3806-4e7c-87f5-e31707c803dc", name: "Autre commerce", city: "Québec" };
@@ -394,6 +1028,33 @@ describe("entry to the owned merchant catalogue", () => {
     expect(fetchOwned.mock.calls.filter(([url]) => url === "/api/v1/browser/me")).toHaveLength(3);
   });
 
+  it("lie la création historique au compte vérifié même si la session change après la lecture", async () => {
+    const { fetchOwned, posts } = listedCreation();
+    let refuse!: (response: Response) => void;
+    posts.mockImplementationOnce(() => new Promise<Response>(resolve => { refuse = resolve; }));
+    vi.stubGlobal("fetch", fetchOwned);
+    await open(ownedMerchantUrl);
+    await vi.waitFor(() => expect(host.querySelector("details form")).not.toBeNull());
+    const panel = host.querySelector("details")!;
+    panel.open = true;
+    fillCreation();
+    await act(async () => submitCreation());
+    expect(posts).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(posts.mock.calls[0][0].body))).toEqual(listingDraft);
+    // The form renders the pending attempt before the server replies.
+    await act(async () => refuse(Response.json({ error: "Session modifiée" }, { status: 409 })));
+    expect(host).toHaveTextContent("Retrouvez le compte initial");
+    expect(panel.open).toBe(true);
+    expect(host).not.toHaveTextContent("Fiche créée");
+    expect(sessionStorage.getItem("qmaps:place-creation:qa-owner")).toBeNull();
+    for (const [key, value] of Object.entries(listingDraft)) {
+      expect(host.querySelector(`#place-${key}`)).toHaveValue(value);
+    }
+    await act(async () => submitCreation());
+    expect(posts).toHaveBeenCalledTimes(2);
+    expect(host).toHaveTextContent("Fiche créée");
+  });
+
   it("keeps an old API’s ambiguous creation read-only even after the same form is submitted again", async () => {
     const reads = vi.fn(() => Response.json([ownedPlace])).mockImplementationOnce(() => Response.json([]));
     const { fetchOwned, posts } = listedCreation("qa-owner", reads);
@@ -515,7 +1176,7 @@ describe("entry to the owned merchant catalogue", () => {
         heldRequest = options;
         return new Promise<Response>(resolve => { lateIdentity = resolve; });
       }
-      if (options?.method === "POST" && url === "/api/v1/browser/places") return writes();
+      if (options?.method === "POST" && url === "/api/v1/browser/places?account=qa-owner") return writes();
       return normal(url, options);
     });
     vi.stubGlobal("fetch", fetchOwned);
@@ -873,10 +1534,12 @@ describe("entry to the owned merchant catalogue", () => {
     expect(host).toHaveTextContent("Modifier ma fiche");
     expect(host.querySelector("[data-gallery]")).toBeInTheDocument();
 
+    await vi.waitFor(() => expect(button("Revérifier mes droits")).toBeEnabled());
+    expect(host).toHaveTextContent("Impossible de vérifier vos droits de gestion.");
     const callsBeforeRemoval = fetchOwned.mock.calls.length;
     catalogue = () => Promise.resolve(Response.json([remaining]));
-    await act(async () => { await reload(); });
-    expect(cache.getQueryData(queryKey)).toEqual([remaining]);
+    await act(async () => button("Revérifier mes droits")!.click());
+    await vi.waitFor(() => expect(cache.getQueryData(queryKey)).toEqual([remaining]));
     const removed = () => expect(host.querySelector('[role="alert"]'))
       .toHaveTextContent("Cette fiche ne fait plus partie des commerces que vous pouvez gérer.");
     await vi.waitFor(removed);
@@ -1020,15 +1683,28 @@ describe("entry to the owned merchant catalogue", () => {
     expect(fetchOwned.mock.calls.some(([path]) => path.includes("/waitlist/queue"))).toBe(false);
   });
 
-  it("offers the verified storefront when the older API has no profile editor", async () => {
+  it("keeps the verified storefront on older APIs and finds the editor on reconnect", async () => {
     signedIn = true;
-    const fetchOwned = apiMock([], [ownedPlace], false);
-    vi.stubGlobal("fetch", fetchOwned);
+    const legacy = apiMock([], [ownedPlace], false);
+    const current = apiMock([], [ownedPlace]);
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    vi.stubGlobal("fetch", async (path: string, options?: RequestInit) => {
+      const response = legacy(path, options);
+      if (path === ownerProfileUrl) await pending;
+      return response;
+    });
     await open(ownedListingManageUrl(placeId));
-    await vi.waitFor(() => expect(host.querySelector(`a[href="/business/${placeId}?annuaire=qmaps"]`))
-      .toHaveTextContent("Voir la fiche publique"));
-    expect(fetchOwned.mock.calls.map(([url]) => url)).toContain(ownerProfileUrl);
+    await vi.waitFor(() => expect(legacy.mock.calls.map(([url]) => url)).toContain(ownerProfileUrl));
+    await act(async () => release());
+    await vi.waitFor(() => expect(cache.isFetching()).toBe(0));
+    expect(host.querySelector(`a[href="/business/${placeId}?annuaire=qmaps"]`)).toHaveTextContent("Voir la fiche publique");
     expect(host.querySelector("#owned-profile-name")).toBeNull();
+
+    vi.stubGlobal("fetch", current);
+    await act(async () => cache.getQueryCache().onOnline());
+    await vi.waitFor(() => expect(host.querySelector("#owned-profile-name")).toHaveValue(ownedPlace.name));
+    expect(current.mock.calls.filter(([path]) => path === ownerProfileUrl)).toHaveLength(1);
   });
 
   it("refuses a forged management link without leaking the guest or legacy detail", async () => {

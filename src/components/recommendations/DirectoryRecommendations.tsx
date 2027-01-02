@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
+import { isCancelledError, onlineManager, useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import BusinessCard from "@/components/BusinessCard";
 import { Button } from "@/components/ui/button";
 import { mapBusinessToCard, type BusinessCardSource } from "@/lib/business";
+import { hasConfirmedDismissal } from "@/lib/directoryPreferences";
 import { formatRecommendationReasons, type RecommendationReasonCode } from "@/lib/recommendations";
 import { currentDirectoryAccount, directoryAccountKey, useDirectoryAccount } from "@/hooks/useDirectoryAccount";
 import { directoryPreferenceKey, readDirectoryPreferences } from "@/hooks/useRecommendedBusinesses";
@@ -41,11 +42,24 @@ export default function DirectoryRecommendations({ title, subtitle, items, showR
     return false;
   };
 
+  function canSendWithdrawal() {
+    if (onlineManager.isOnline()) return true;
+    toast({
+      title: "Retrait non envoyé",
+      description: "Vous êtes hors ligne. Réessayez après la reconnexion.",
+      variant: "destructive",
+    });
+    return false;
+  }
+
   const withdraw = useMutation({
     mutationKey,
+    // Never queue a private write if connectivity changes after the click.
+    networkMode: "always",
     retry: false,
     mutationFn: async ({ accountId, id }: { accountId: string; id: string }) => {
-      if (!await verifyAccount(accountId)) return;
+      if (!canSendWithdrawal() || !await verifyAccount(accountId)) return;
+      if (!canSendWithdrawal()) return;
       const key = [...directoryPreferenceKey, accountId] as const;
       try {
         await withOwnedRequestDeadline(undefined, signal => ownedApi(
@@ -58,17 +72,29 @@ export default function DirectoryRecommendations({ title, subtitle, items, showR
       }
       if (cache.getQueryData(directoryAccountKey) !== accountId) return;
       await cache.cancelQueries({ queryKey: key, exact: true });
-      try {
-        // This read is the confirmation, even if the response to the write was lost.
-        const preferences = await cache.fetchQuery({
-          queryKey: key, queryFn: ({ signal }) => readDirectoryPreferences(accountId, signal), staleTime: 0, retry: false,
-        });
-        if (!preferences.some(item => item.id === id && item.dismissed)) throw new Error("Retrait non confirmé");
-      } catch (error) {
-        if (error instanceof QmapsRequestError && (error.status === 401 || error.status === 409)
-            && !await verifyAccount(accountId)) return;
-        throw error;
+      // Focus verification may detach the last observer. Only retry interrupted
+      // reads, rechecking the account each time and never replaying the PUT.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (attempt > 0 && !await verifyAccount(accountId)) return;
+        const updates = cache.getQueryState(key)?.dataUpdateCount ?? 0;
+        try {
+          // The PUT may have committed. Start the bounded read even if the browser reports offline.
+          const preferences = await cache.fetchQuery({
+            networkMode: "always",
+            queryKey: key, queryFn: ({ signal }) => readDirectoryPreferences(accountId, signal), staleTime: 0, retry: false,
+          });
+          // A cancelled GET can resolve with the previous cached rows.
+          if ((cache.getQueryState(key)?.dataUpdateCount ?? 0) <= updates) continue;
+          if (hasConfirmedDismissal(preferences, id)) return;
+          break;
+        } catch (error) {
+          if (isCancelledError(error)) continue;
+          if (error instanceof QmapsRequestError && (error.status === 401 || error.status === 409)
+              && !await verifyAccount(accountId)) return;
+          throw error;
+        }
       }
+      throw new Error("Retrait non confirmé");
     },
     onError: (_error, { accountId }) => {
       if (cache.getQueryData(directoryAccountKey) === accountId) toast({
@@ -87,7 +113,7 @@ export default function DirectoryRecommendations({ title, subtitle, items, showR
       setGuestDismissed(previous => previous.includes(id) ? previous : [...previous, id]);
       return;
     }
-    withdraw.mutate({ accountId: account.data, id });
+    if (canSendWithdrawal()) withdraw.mutate({ accountId: account.data, id });
   }
 
   return (

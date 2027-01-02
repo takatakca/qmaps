@@ -1,9 +1,9 @@
-import { focusManager, notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, notifyManager, onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import DirectoryRecommendations from "@/components/recommendations/DirectoryRecommendations";
-import { useRecommendedBusinesses } from "@/hooks/useRecommendedBusinesses";
+import { directoryCandidateKey, directoryPreferenceKey, useRecommendedBusinesses } from "@/hooks/useRecommendedBusinesses";
 
 vi.mock("@/components/BusinessCard", () => ({
   default: ({ business }: { business: { name: string } }) => <p>{business.name}</p>,
@@ -28,6 +28,7 @@ afterEach(() => {
   act(() => root.unmount());
   cache.clear();
   focusManager.setFocused(undefined);
+  onlineManager.setOnline(true);
   host.remove();
   notifyManager.setNotifyFunction(callback => { callback(); });
   vi.unstubAllGlobals();
@@ -169,6 +170,7 @@ function focusFixture({ dismissed = true } = {}) {
   let viewer: string | null = "qa-one";
   let nextSession: Promise<Response> | undefined;
   let nextPreferences: Promise<Response> | undefined;
+  let nextCandidates: Promise<Response> | undefined;
   const requests: Array<{ path: string; account: string | null; method: string }> = [];
   vi.stubGlobal("fetch", vi.fn(async (raw: string, init: RequestInit) => {
     const url = new URL(raw, "https://qmaps.ca");
@@ -181,8 +183,11 @@ function focusFixture({ dismissed = true } = {}) {
         nextSession = undefined;
         return held ?? (viewer ? Response.json({ id: viewer }) : Response.json({}, { status: 401 }));
       }
-      case "/directory":
-        return Response.json({ items: account === "qa-one" ? [hidden, visible] : account === "qa-two" ? [nextListing] : [guestListing], next: null });
+      case "/directory": {
+        const held = nextCandidates;
+        nextCandidates = undefined;
+        return held ?? Response.json({ items: account === "qa-one" ? [hidden, visible] : account === "qa-two" ? [nextListing] : [guestListing], next: null });
+      }
       case "/me/directory-preferences": {
         const held = nextPreferences;
         nextPreferences = undefined;
@@ -203,6 +208,11 @@ function focusFixture({ dismissed = true } = {}) {
       nextPreferences = new Promise(resolve => { finish = resolve; });
       return finish;
     },
+    holdCandidates: () => {
+      let finish!: (value: Response) => void;
+      nextCandidates = new Promise(resolve => { finish = resolve; });
+      return finish;
+    },
   };
 }
 
@@ -214,6 +224,197 @@ async function browserRefocus() {
 }
 
 describe("recommendations account verification on browser focus", () => {
+  it("reads the dismissal again even if identity completes before the next render", async () => {
+    const fixture = focusFixture();
+    const finishOld = fixture.holdPreferences();
+    const reads = () => fixture.requests.filter(item => item.path === "/me/directory-preferences");
+    await mount();
+    await until(() => expect(reads()).toHaveLength(1));
+    await browserRefocus();
+    await until(() => expect(reads()).toHaveLength(2));
+    await act(async () => finishOld(Response.json([])));
+    await until(() => expect(host).toHaveTextContent(visible.name));
+    expect(host).not.toHaveTextContent(hidden.name);
+  });
+
+  it.each(["preferences", "candidates"] as const)("discards the pre-focus %s read even when the account has not changed", async source => {
+    const preferences = source === "preferences";
+    const fixture = focusFixture({ dismissed: preferences });
+    const finishOld = preferences ? fixture.holdPreferences() : fixture.holdCandidates();
+    const path = preferences ? "/me/directory-preferences" : "/directory";
+    const reads = () => fixture.requests.filter(item => item.path === path);
+    await mount();
+    await until(() => expect(reads()).toHaveLength(1));
+    const finishIdentity = fixture.holdIdentity();
+    const before = fixture.requests.length;
+    await browserRefocus();
+    await until(() => expect(fixture.requests.slice(before)).toEqual([{ path: "/me", account: null, method: "GET" }]));
+    const finishNew = preferences ? undefined : fixture.holdCandidates();
+    await act(async () => finishIdentity(Response.json({ id: "qa-one" })));
+    await until(() => expect(reads()).toHaveLength(2));
+    if (finishNew) await act(async () => finishNew(Response.json({ items: [visible], next: null })));
+    await until(() => expect(host).toHaveTextContent(visible.name));
+    expect(host).not.toHaveTextContent(hidden.name);
+    await act(async () => finishOld(Response.json(preferences ? [] : { items: [hidden], next: null })));
+    expect(host).toHaveTextContent(visible.name);
+    expect(host).not.toHaveTextContent(hidden.name);
+    expect(fixture.requests.every(item => item.method === "GET")).toBe(true);
+  });
+
+  it("waits for current candidates when the same account’s preferences finish first on focus", async () => {
+    const fixture = focusFixture({ dismissed: false });
+    await mount();
+    await until(() => expect(host).toHaveTextContent(hidden.name));
+    const finishIdentity = fixture.holdIdentity();
+    const finishPreferences = fixture.holdPreferences();
+    const finishCandidates = fixture.holdCandidates();
+    await browserRefocus();
+    await until(() => expect(host).not.toHaveTextContent(hidden.name));
+
+    await act(async () => finishIdentity(Response.json({ id: "qa-one" })));
+    await until(() => expect(fixture.requests.filter(item => item.path === "/me/directory-preferences")).toHaveLength(2));
+    expect(fixture.requests.filter(item => item.path === "/directory" && item.account === "qa-one")).toHaveLength(2);
+    await act(async () => finishPreferences(Response.json([])));
+    await until(() => expect(cache.getQueryState([...directoryPreferenceKey, "qa-one"])?.dataUpdateCount).toBe(2));
+    expect(host).not.toHaveTextContent(hidden.name);
+    expect(host).toHaveTextContent("Chargement…");
+    expect(host.querySelector("button")).toBeNull();
+
+    await act(async () => finishCandidates(Response.json({ items: [visible], next: null })));
+    await until(() => expect(host).toHaveTextContent(visible.name));
+    expect(host).not.toHaveTextContent(hidden.name);
+    expect(host).toHaveTextContent("Pas intéressé");
+    expect(fixture.requests.every(item => item.method === "GET")).toBe(true);
+  });
+
+  it("withholds cached cards and dismissals while only the candidate refresh is paused", async () => {
+    const fixture = focusFixture({ dismissed: false });
+    await mount();
+    await until(() => expect(host).toHaveTextContent(hidden.name));
+    onlineManager.setOnline(false);
+    await act(async () => { await cache.invalidateQueries({ queryKey: [...directoryCandidateKey, "qa-one"] }); });
+    await until(() => expect(host).not.toHaveTextContent(hidden.name));
+    expect(host).toHaveTextContent("Chargement…");
+    expect(host.querySelector("button")).toBeNull();
+
+    const finish = fixture.holdCandidates();
+    await act(async () => { onlineManager.setOnline(true); });
+    await act(async () => finish(Response.json({ items: [visible], next: null })));
+    await until(() => expect(host).toHaveTextContent(visible.name));
+    expect(host).not.toHaveTextContent(hidden.name);
+  });
+
+  it.each([
+    ["ouverture", "reconnexion"],
+    ["retour sur l’onglet", "reconnexion"],
+    ["ouverture", "retour sur l’onglet"],
+    ["retour sur l’onglet", "retour sur l’onglet"],
+  ] as const)(
+    "écarte la vérification du compte en cours (%s puis %s)", async (stage, resume) => {
+      const fixture = focusFixture();
+      if (stage === "retour sur l’onglet") {
+        await mount();
+        await until(() => expect(host).toHaveTextContent(visible.name));
+      }
+      const finish = fixture.holdIdentity();
+      if (stage === "ouverture") await mount();
+      else await browserRefocus();
+      await until(() => expect(host).toHaveTextContent("Chargement…"));
+      const before = fixture.requests.length;
+      fixture.setViewer("qa-two");
+      if (resume === "reconnexion") {
+        onlineManager.setOnline(false);
+        await act(async () => { onlineManager.setOnline(true); });
+      } else await browserRefocus();
+      await act(async () => finish(Response.json({ id: "qa-one" })));
+      await until(() => expect(host).toHaveTextContent(fixture.nextListing.name));
+      expect(host).not.toHaveTextContent(visible.name);
+      expect(fixture.requests[before]).toEqual({ path: "/me", account: null, method: "GET" });
+      expect(fixture.requests.slice(before + 1).every(item => item.account === "qa-two" && item.method === "GET")).toBe(true);
+    },
+  );
+
+  it("ignore la réponse tardive du compte si l’autre onglet a fermé la session", async () => {
+    const fixture = focusFixture();
+    const finish = fixture.holdIdentity();
+    await mount();
+    await until(() => expect(fixture.requests).toHaveLength(1));
+    fixture.setViewer(null);
+    await browserRefocus();
+    await until(() => expect(host).toHaveTextContent(fixture.guestListing.name));
+    await act(async () => finish(Response.json({ id: "qa-one" })));
+    expect(host).not.toHaveTextContent(visible.name);
+    const dismiss = [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === "Pas intéressé");
+    await act(async () => dismiss!.click());
+    expect(fixture.requests.slice(1)).toEqual([
+      { path: "/me", account: null, method: "GET" },
+      { path: "/directory", account: "", method: "GET" },
+    ]);
+  });
+
+  it.each([directoryCandidateKey, directoryPreferenceKey])(
+    "attend le compte à la reconnexion avant de reprendre une lecture suspendue de %s", async key => {
+      const fixture = focusFixture();
+      await mount();
+      await until(() => expect(host).toHaveTextContent(visible.name));
+      onlineManager.setOnline(false);
+      await act(async () => { await cache.invalidateQueries({ queryKey: [key, "qa-one"] }); });
+      await until(() => expect(host).not.toHaveTextContent(visible.name));
+
+      const before = fixture.requests.length;
+      const finish = fixture.holdIdentity();
+      fixture.setViewer("qa-two");
+      await act(async () => { onlineManager.setOnline(true); });
+      await until(() => expect(fixture.requests.slice(before)).toEqual([{ path: "/me", account: null, method: "GET" }]));
+      expect(host.querySelector("button")).toBeNull();
+      await act(async () => finish(Response.json({ id: "qa-two" })));
+      await until(() => expect(host).toHaveTextContent(fixture.nextListing.name));
+      expect(host).not.toHaveTextContent(visible.name);
+      expect(fixture.requests.slice(before + 1).every(item => item.account === "qa-two" && item.method === "GET")).toBe(true);
+    },
+  );
+
+  it("hides the previous account’s cards and actions on offline focus until the new account is verified", async () => {
+    const fixture = focusFixture();
+    await mount();
+    await until(() => expect(host).toHaveTextContent(visible.name));
+    expect(host).toHaveTextContent("Pas intéressé");
+    const before = fixture.requests.length;
+    fixture.setViewer("qa-two");
+    onlineManager.setOnline(false);
+    await browserRefocus();
+    await until(() => expect(host).not.toHaveTextContent(visible.name));
+    expect(host.querySelector("button")).toBeNull();
+    expect(fixture.requests).toHaveLength(before);
+
+    const finish = fixture.holdIdentity();
+    await act(async () => { onlineManager.setOnline(true); });
+    await until(() => expect(fixture.requests.slice(before)).toEqual([{ path: "/me", account: null, method: "GET" }]));
+    expect(host).not.toHaveTextContent(visible.name);
+    await act(async () => finish(Response.json({ id: "qa-two" })));
+    await until(() => expect(host).toHaveTextContent(fixture.nextListing.name));
+    expect(host).not.toHaveTextContent(visible.name);
+    expect(fixture.requests.slice(before + 1).every(item => item.account === "qa-two" && item.method === "GET")).toBe(true);
+  });
+
+  it("withholds cached cards during an offline preference refresh until dismissals are known", async () => {
+    const fixture = focusFixture({ dismissed: false });
+    await mount();
+    await until(() => expect(host).toHaveTextContent(hidden.name));
+    onlineManager.setOnline(false);
+    await act(async () => { await cache.invalidateQueries({ queryKey: ["qmaps-directory-preferences", "qa-one"] }); });
+    await until(() => expect(host).not.toHaveTextContent(hidden.name));
+    expect(host.querySelector("button")).toBeNull();
+
+    const finish = fixture.holdPreferences();
+    await act(async () => { onlineManager.setOnline(true); });
+    await act(async () => finish(Response.json([
+      { id: hidden.id, city: null, dismissed: true, category_ids: [] },
+    ])));
+    await until(() => expect(host).toHaveTextContent(visible.name));
+    expect(host).not.toHaveTextContent(hidden.name);
+  });
+
   it("does not restore cached recommendations until the same account’s current dismissals are read", async () => {
     const fixture = focusFixture({ dismissed: false });
     await mount();
@@ -365,7 +566,7 @@ const preferencePath = api + "/me/directory-preferences";
 const dismissalPath = preferencePath + "/" + recommendation.id;
 const recordedDismissal = (id: string) => ({ id, city: null, dismissed: true, category_ids: [] });
 
-function dismissalFixture() {
+function dismissalFixture(firstReceipt?: unknown[]) {
   let account = "qa-one";
   let nextAccountOnWrite: string | undefined;
   let failAfterCommit = false;
@@ -398,6 +599,11 @@ function dismissalFixture() {
         heldRequest = undefined;
         receiptSignal = init.signal;
         return await new Promise<Response>(() => {});
+      }
+      if (firstReceipt && hiddenBy.get(account)?.has(recommendation.id)) {
+        const response = firstReceipt;
+        firstReceipt = undefined;
+        return Response.json(response);
       }
       return Response.json([...hiddenBy.get(account) ?? []].map(recordedDismissal));
     }
@@ -451,6 +657,138 @@ async function startWithdrawalAndAdvanceDeadline() {
 }
 
 describe("native directory recommendation withdrawal receipts", () => {
+  it("retrouve les recommandations du nouveau compte à la reconnexion sans retour de focus", async () => {
+    const fixture = dismissalFixture();
+    await mount();
+    await until(() => expect(withdrawalControls()).toHaveLength(2));
+    const before = fixture.calls.length;
+    onlineManager.setOnline(false);
+    fixture.changeAccount();
+    await act(async () => { onlineManager.setOnline(true); });
+    await until(() => expect(host).toHaveTextContent(nextAccountRecommendation.name));
+    expect(fixture.calls[before]).toMatchObject({ path: api + "/me", method: "GET" });
+    expect(fixture.calls.slice(before + 1).every(item => item.account === "qa-two" && item.method === "GET")).toBe(true);
+    expect(fixture.calls.slice(before + 1).map(item => item.path).sort()).toEqual([
+      api + "/directory", api + "/me/bookmarks", preferencePath,
+    ]);
+  });
+
+  it.each(["au clic", "avant la vérification", "pendant la vérification"] as const)(
+    "ne reporte pas le retrait à la reconnexion si le réseau est perdu %s", async stage => {
+      const fixture = dismissalFixture();
+      await mount();
+      await until(() => expect(withdrawalControls()).toHaveLength(2));
+      if (stage === "pendant la vérification") {
+        vi.mocked(fetch).mockImplementationOnce(async () => {
+          onlineManager.setOnline(false);
+          return Response.json({ id: "qa-one" });
+        });
+      }
+      await act(async () => {
+        if (stage === "au clic") onlineManager.setOnline(false);
+        withdrawalControls()[0].click();
+        if (stage === "avant la vérification") onlineManager.setOnline(false);
+      });
+      const pending = cache.isMutating();
+      await act(async () => { onlineManager.setOnline(true); });
+      await until(() => expect(cache.isMutating()).toBe(0));
+      expect(fixture.writes()).toHaveLength(0);
+      expect(pending).toBe(0);
+      await until(() => expect(withdrawalControls()[1]).toBeEnabled());
+
+      await clickWithdrawal(withdrawalControls()[1]);
+      await until(() => expect(appearances()).toHaveLength(0));
+      expect(fixture.writes().map(call => call.body)).toEqual([{ action: "dismiss", accountId: "qa-one" }]);
+    },
+  );
+
+  it("relit le reçu sans attendre la reconnexion si le réseau est signalé hors ligne après le PUT", async () => {
+    const fixture = dismissalFixture();
+    const finish = fixture.pauseReceipt();
+    await mount();
+    await until(() => expect(withdrawalControls()).toHaveLength(2));
+    await clickWithdrawal(withdrawalControls()[0]);
+    await until(() => expect(fixture.writes()).toHaveLength(1));
+    const mark = fixture.calls.length;
+    onlineManager.setOnline(false);
+    await finish();
+    await until(() => expect(cache.isMutating()).toBe(0));
+    expect(fixture.calls.slice(mark)).toEqual([{ path: preferencePath, method: "GET", account: "qa-one", body: null }]);
+    expect(cache.getMutationCache().getAll()[0]?.state.status).toBe("success");
+    expect(appearances()).toHaveLength(0);
+    await act(async () => { onlineManager.setOnline(true); });
+    expect(fixture.writes()).toHaveLength(1);
+  });
+
+  it.each([
+    [1, false], [1, true], [2, false], [2, true],
+  ] as const)("rechecks a dismissal after %i focus events (changed viewer: %s)", async (interruptions, changed) => {
+    const fixture = dismissalFixture();
+    await mount();
+    await until(() => expect(withdrawalControls()).toHaveLength(2));
+    fixture.holdRequest("GET");
+    await clickWithdrawal(withdrawalControls()[0]);
+    await until(() => expect(fixture.receiptAborted()).toBe(false));
+    if (interruptions === 2) {
+      const mark = fixture.calls.length;
+      fixture.holdRequest("GET");
+      await browserRefocus();
+      await until(() => {
+        expect(fixture.calls.slice(mark)).toContainEqual(expect.objectContaining({ path: preferencePath, account: "qa-one" }));
+        expect(fixture.receiptAborted()).toBe(false);
+        expect(cache.isMutating()).toBe(1);
+      });
+    }
+    const before = fixture.calls.length;
+    if (changed) fixture.changeAccount();
+    await browserRefocus();
+    await until(() => expect(fixture.receiptAborted()).toBe(true));
+    await until(() => expect(cache.isMutating()).toBe(0));
+    const reads = fixture.calls.slice(before).filter(call => call.path === preferencePath);
+    expect(reads.length).toBeGreaterThan(0);
+    expect(reads.every(call => call.account === (changed ? "qa-two" : "qa-one"))).toBe(true);
+    if (changed) await until(() => expect(host).toHaveTextContent(nextAccountRecommendation.name));
+    await until(() => expect(appearances()).toHaveLength(changed ? 2 : 0));
+    expect(fixture.writes()).toHaveLength(1);
+    expect(cache.getMutationCache().getAll()[0]?.state.status).toBe("success");
+  });
+
+  it("stops after three interrupted reads without accepting a cached dismissal as the receipt", async () => {
+    const fixture = dismissalFixture();
+    const finish = fixture.pauseReceipt();
+    const key = [...directoryPreferenceKey, "qa-one"];
+    await mount();
+    await until(() => expect(withdrawalControls()).toHaveLength(2));
+    await clickWithdrawal(withdrawalControls()[0]);
+    await until(() => expect(fixture.writes()).toHaveLength(1));
+    // Another refresh saw the dismissal before this PUT completed.
+    act(() => { cache.setQueryData(key, [recordedDismissal(recommendation.id)]); });
+    const mark = fixture.calls.length;
+    const reads = () => fixture.calls.slice(mark).filter(call => call.path === preferencePath);
+    fixture.holdRequest("GET");
+    await finish();
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      await until(() => expect(reads()).toHaveLength(attempt));
+      fixture.holdRequest("GET");
+      await act(async () => { await cache.cancelQueries({ queryKey: key, exact: true }); });
+    }
+    await until(() => expect(cache.isMutating()).toBe(0));
+    expect(cache.getMutationCache().getAll()[0]?.state.status).toBe("error");
+    expect(reads()).toHaveLength(3);
+    expect(fixture.writes()).toHaveLength(1);
+  });
+
+  it("does not retry a completed read that lacks the requested dismissal", async () => {
+    const fixture = dismissalFixture([]);
+    await mount();
+    await until(() => expect(withdrawalControls()).toHaveLength(2));
+    const mark = fixture.calls.length;
+    await clickWithdrawal(withdrawalControls()[0]);
+    await until(() => expect(cache.getMutationCache().getAll()[0]?.state.status).toBe("error"));
+    expect(fixture.calls.slice(mark).filter(call => call.path === preferencePath)).toHaveLength(1);
+    expect(fixture.writes()).toHaveLength(1);
+  });
+
   it("releases the controls when identity cannot be confirmed and sends no withdrawal", async () => {
     const fixture = dismissalFixture();
     await mount();
@@ -523,6 +861,30 @@ describe("native directory recommendation withdrawal receipts", () => {
     expect(fixture.calls.slice(fixture.calls.indexOf(write) + 1)).toContainEqual(expect.objectContaining({
       path: preferencePath, method: "GET", account: "qa-one",
     }));
+  });
+
+  const dismissed = recordedDismissal(recommendation.id);
+  it.each([
+    ["duplicate", [dismissed, dismissed]],
+    ["conflicting UUID case", [dismissed, { ...dismissed, id: recommendation.id.toUpperCase(), dismissed: false }]],
+    ["conflicting", [dismissed, { ...dismissed, dismissed: false, city: "Laval" }]],
+    ["unredacted city", [{ ...dismissed, city: "Laval" }]],
+    ["unredacted categories", [{ ...dismissed, category_ids: [nextAccountRecommendation.id] }]],
+    ["unexpected field", [{ ...dismissed, viewed_at: "2026-12-10T12:00:00Z" }]],
+  ] as const)("rejects an ambiguous dismissal receipt (%s) and recovers by reading only", async (_, rows) => {
+    const fixture = dismissalFixture([...rows]);
+    fixture.loseReceipt();
+    await mount();
+    await until(() => expect(withdrawalControls()).toHaveLength(2));
+    await clickWithdrawal(withdrawalControls()[0]);
+    await until(() => expect(retryButton()).toBeEnabled());
+    expect(cache.getQueryData(["qmaps-directory-preferences", "qa-one"])).toEqual([]);
+    expect(host).not.toHaveTextContent(recommendation.name);
+    await act(async () => retryButton()!.click());
+    await until(() => expect(cache.getQueryData(["qmaps-directory-preferences", "qa-one"])).toEqual([dismissed]));
+    expect(retryButton()).toBeUndefined();
+    expect(appearances()).toHaveLength(0);
+    expect(fixture.writes()).toHaveLength(1);
   });
 
   it("uses one in-flight write for the same listing across both recommendation rails", async () => {
